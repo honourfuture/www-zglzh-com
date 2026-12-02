@@ -6,10 +6,21 @@ fail() { echo "$*" >&2; exit 1; }
 cd "$(git rev-parse --show-toplevel)"
 git_dir=$(cd "$(git rev-parse --git-dir)" && pwd)
 base=1caa8b47882a2a3e68cb1a3aefe513da730b747b
+release=253b0f5553fab7978cf7295b81cb9d83b46f0e39
 target=$(git rev-parse --verify 'refs/remotes/origin/master^{commit}')
-[ "$(git rev-parse --verify "$target^2")" = "$base" ] || fail 'origin/master 不是本次审核的合并，请停止部署。'
+git merge-base --is-ancestor "$release" "$target" || fail 'origin/master 不包含已审核的合并。'
+changes=$(git diff --no-renames --name-only "$release" "$target")
+while IFS= read -r path; do
+    case "$path" in
+        ''|docs/CHANGELOG.md|scripts/adopt-production-master.sh) ;;
+        *) fail "origin/master 含有本次部署范围以外的改动：$path" ;;
+    esac
+done <<< "$changes"
 current=$(git symbolic-ref -q HEAD) || fail '当前不是本地分支。'
-if [ "$current" = refs/heads/master ] && [ "$(git rev-parse HEAD)" = "$target" ]; then
+if [ "$current" = refs/heads/master ]; then
+    head=$(git rev-parse HEAD)
+    [ "$head" = "$target" ] || [ "$head" = "$release" ] || fail '本地 master 不在已审核的提交上。'
+    git merge --ff-only "$target"
     git branch --set-upstream-to=origin/master master
     echo 'master 已部署。'
     exit 0
@@ -26,28 +37,9 @@ protected=(
     application/database.php application/extra/bind.php application/extra/cjfaves.php
     application/extra/cjuser.php application/extra/conchvip.php application/extra/domain.php
     application/extra/maccms.php application/extra/timming.php application/extra/vodplayer.php
-    static/js/playerconfig.js template/conch/asset/admin/conchvip.php
+    static/js/playerconfig.js static/js/tj.js template/conch/asset/admin/conchvip.php
 )
 tmp=$(mktemp -d "$git_dir/adopt-master.XXXXXXXX")
-stats_js=static/js/tj.js
-# Hard links in the private directory pin the exact inode during inspection
-# and chmod/chown. A symlink is linked physically and then rejected.
-link_stats_file() {
-    if [ -L static ] || [ -L static/js ]; then return 1; fi
-    ln -P -- "$stats_js" "$1" &&
-        [ ! -L "$1" ] && [ -f "$1" ]
-}
-restore_stats_permissions() {
-    local live_ref="$tmp/current-js" ownership mode
-    rm -f -- "$live_ref" || return 1
-    link_stats_file "$live_ref" || return 1
-    ownership=$(stat -c '%u:%g' -- "$live_ref") || return 1
-    if [ "$ownership" != "$stats_owner" ]; then
-        chown -- "$stats_owner" "$live_ref" || return 1
-    fi
-    mode=$(stat -c '%a' -- "$live_ref") || return 1
-    if [ "$mode" != "$stats_mode" ]; then chmod -- "$stats_mode" "$live_ref" || return 1; fi
-}
 new_ref=0
 applied=0
 index_changed=0
@@ -58,7 +50,6 @@ cleanup() {
         if [ "$applied" -eq 1 ]; then
             GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false read-tree -m -u "$deploy_tree" "$base" ||
                 echo '工作区回退失败，请保留现场并核对 git status。' >&2
-            restore_stats_permissions || echo '统计脚本权限回退失败，请核对文件属主和权限。' >&2
         fi
         if [ "$index_changed" -eq 1 ]; then git read-tree "$base"; fi
         if [ "$new_ref" -eq 1 ]; then git update-ref -d refs/heads/master "$target"; fi
@@ -69,9 +60,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-link_stats_file "$tmp/original-js" || fail "无法安全读取 $stats_js 的权限，请先核对文件和目录。"
-stats_owner=$(stat -c '%u:%g' -- "$tmp/original-js")
-stats_mode=$(stat -c '%a' -- "$tmp/original-js")
 
 # Build a tree for the worktree update only. Protected entries match the
 # snapshot on both sides, so Git never writes their live contents.
@@ -99,7 +87,6 @@ git update-ref refs/heads/master "$target" ''
 new_ref=1
 GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false read-tree -m -u "$base" "$deploy_tree"
 applied=1
-restore_stats_permissions || fail "未能恢复 $stats_js 的原属主和权限，正在回退。"
 
 # The real index now records master, including the installer tracked there.
 # This final index-only operation keeps the site's installer absent.
