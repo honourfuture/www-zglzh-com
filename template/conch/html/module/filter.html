@@ -111,7 +111,17 @@
     </div>{/if}
     {/if}
     {if$conch['show']['filter']['id-'.$obj.type_id.''][3]==d||$conch['show']['filter']['id-'.$obj.type_pid.''][3]==d}
-    {if$obj.parent.type_extend.year!=""||$obj.type_extend.year!=""}
+    {php}
+        $yearList = isset($obj['type_extend']['year']) ? trim($obj['type_extend']['year']) : '';
+        if ($yearList === '' && isset($obj['parent']['type_extend']['year'])) {
+            $yearList = trim($obj['parent']['type_extend']['year']);
+        }
+        $filterYears = preg_split('/\s*,\s*/', $yearList, -1, PREG_SPLIT_NO_EMPTY);
+        if ($filterYears && !in_array('2026', $filterYears, true)) {
+            array_unshift($filterYears, '2026');
+        }
+    {/php}
+    {if $filterYears}
     <div class="hl-filter-wrap hl-navswiper">
         <div class="hl-filter-item hl-filter-text hl-slide-swiper">
             <span>年份</span>
@@ -120,17 +130,10 @@
             <li class="hl-filter-item hl-slide-swiper">
                 <a href="{if$param['year']==''}javascript:void(0){else/}{:mac_url_type($obj,['area'=>$param['area'],'lang'=>$param['lang'],'year'=>'','level'=>$param['level'],'letter'=>$param['letter'],'state'=>$param['state'],'tag'=>$param['tag'],'class'=>$param['class'],'version'=>$param['version'],'state'=>$param['state'],'order'=>$param['order'],'by'=>$param['by'] ],'show')}{/if}"{if$param['year']==''} class="hl-text-conch active"{/if}>全部</a>
             </li>
-            {empty name="$obj.type_extend.year"}
-            {maccms:foreach name=":explode(',',$obj.parent.type_extend.year)" id="vo2" key="key2"}
+            {maccms:foreach name="filterYears" id="vo2" key="key2"}
             <li class="hl-filter-item hl-slide-swiper"><a href="{:mac_url_type($obj,['area'=>$param['area'],'lang'=>$param['lang'],'year'=>$vo2,'level'=>$param['level'],'letter'=>$param['letter'],'state'=>$param['state'],'tag'=>$param['tag'],'class'=>$param['class'],'version'=>$param['version'],'state'=>$param['state'],'order'=>$param['order'],'by'=>$param['by'] ],'show')}"{if$param['year']==$vo2} class="hl-text-conch active"{/if}>{$vo2}</a>
             </li>
             {/maccms:foreach}
-            {else /}
-            {maccms:foreach name=":explode(',',$obj.type_extend.year)" id="vo2" key="key2"}
-            <li class="hl-filter-item hl-slide-swiper"><a href="{:mac_url_type($obj,['area'=>$param['area'],'lang'=>$param['lang'],'year'=>$vo2,'level'=>$param['level'],'letter'=>$param['letter'],'state'=>$param['state'],'tag'=>$param['tag'],'class'=>$param['class'],'version'=>$param['version'],'state'=>$param['state'],'order'=>$param['order'],'by'=>$param['by'] ],'show')}"{if$param['year']==$vo2} class="hl-text-conch active"{/if}>{$vo2}</a>
-            </li>
-            {/maccms:foreach}
-            {/empty}
         </ul>
     </div>{/if}
     {/if}

@@ -1,36 +1,28 @@
 #!/usr/bin/env bash
-# One-time adoption of the reviewed December 2026 production snapshot.
+# Adopt the reviewed December 2026 snapshot or fast-forward an adopted site.
 set -eu
 
 fail() { echo "$*" >&2; exit 1; }
 cd "$(git rev-parse --show-toplevel)"
 git_dir=$(cd "$(git rev-parse --git-dir)" && pwd)
 base=1caa8b47882a2a3e68cb1a3aefe513da730b747b
-release=253b0f5553fab7978cf7295b81cb9d83b46f0e39
+first_merge=253b0f5553fab7978cf7295b81cb9d83b46f0e39
+bootstrap=0cf6ace953c35db898dc3cc6f112361218f57a43
 target=$(git rev-parse --verify 'refs/remotes/origin/master^{commit}')
-git merge-base --is-ancestor "$release" "$target" || fail 'origin/master 不包含已审核的合并。'
-changes=$(git diff --no-renames --name-only "$release" "$target")
-while IFS= read -r path; do
-    case "$path" in
-        ''|docs/CHANGELOG.md|scripts/adopt-production-master.sh) ;;
-        *) fail "origin/master 含有本次部署范围以外的改动：$path" ;;
-    esac
-done <<< "$changes"
+git merge-base --is-ancestor "$bootstrap" "$target" || fail 'origin/master 不包含已审核的部署基准。'
 current=$(git symbolic-ref -q HEAD) || fail '当前不是本地分支。'
-if [ "$current" = refs/heads/master ]; then
-    head=$(git rev-parse HEAD)
-    [ "$head" = "$target" ] || [ "$head" = "$release" ] || fail '本地 master 不在已审核的提交上。'
-    git merge --ff-only "$target"
-    git branch --set-upstream-to=origin/master master
-    echo 'master 已部署。'
-    exit 0
-fi
-[ "$current" = refs/heads/online-compare-20261202 ] && [ "$(git rev-parse HEAD)" = "$base" ] ||
-    fail '当前分支或提交与已审核的线上快照不符。'
-if git show-ref --verify --quiet refs/heads/master; then
-    fail '本地 master 已存在，请先核对其提交。'
-fi
+head=$(git rev-parse HEAD)
 git diff --cached --quiet HEAD -- || fail '暂存区有修改，请先核对。'
+if [ "$current" = refs/heads/master ]; then
+    git merge-base --is-ancestor "$first_merge" "$head" && git merge-base --is-ancestor "$head" "$target" ||
+        fail '本地 master 不在可快进的部署历史上。'
+else
+    [ "$current" = refs/heads/online-compare-20261202 ] && [ "$head" = "$base" ] ||
+        fail '当前分支或提交与已审核的线上快照不符。'
+    if git show-ref --verify --quiet refs/heads/master; then
+        fail '本地 master 已存在，请先核对其提交。'
+    fi
+fi
 
 protected=(
     index.html wap_index.html map.html install.php
@@ -40,6 +32,44 @@ protected=(
     static/js/playerconfig.js static/js/tj.js template/conch/asset/admin/conchvip.php
 )
 tmp=$(mktemp -d "$git_dir/adopt-master.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+check_new_paths() {
+    local path parent
+    git diff --no-renames --name-only -z --diff-filter=A "$1" "$2" > "$tmp/added"
+    while IFS= read -r -d '' path; do
+        if [ -e "$path" ] || [ -L "$path" ]; then fail "线上已有同名文件，请先核对：$path"; fi
+        parent=$path
+        while [[ "$parent" == */* ]]; do
+            parent=${parent%/*}
+            if [ -L "$parent" ] || { [ -e "$parent" ] && [ ! -d "$parent" ]; }; then
+                fail "上级路径阻碍部署，请先核对：$parent"
+            fi
+        done
+    done < "$tmp/added"
+}
+# Refuse any changed production-owned entry after the audited bootstrap.
+# --no-renames checks both the source and destination of a rename.
+guard_from=$bootstrap
+if [ "$current" = refs/heads/master ]; then guard_from=$head; fi
+git diff --no-renames --name-only -z "$guard_from" "$target" > "$tmp/changed"
+while IFS= read -r -d '' path; do
+    case "$path" in
+        runtime|runtime/*|upload|upload/*|.well-known|.well-known/*|application/data/backup|application/data/backup/*|backup|backup/*|backups|backups/*|*.tar.gz)
+            fail "提交改动涉及线上数据：$path" ;;
+    esac
+    for item in "${protected[@]}"; do
+        case "$path" in
+            "$item"|"$item"/*) fail "提交改动涉及线上专用文件：$path" ;;
+        esac
+    done
+done < "$tmp/changed"
+if [ "$current" = refs/heads/master ]; then
+    check_new_paths "$head" "$target"
+    git -c core.fileMode=false merge --ff-only "$target"
+    git branch --set-upstream-to=origin/master master
+    echo "master 已部署 $(git rev-parse --short HEAD)"
+    exit 0
+fi
 new_ref=0
 applied=0
 index_changed=0
@@ -48,6 +78,7 @@ cleanup() {
     trap - EXIT
     if [ "$rc" -ne 0 ] && [ "$(git symbolic-ref -q HEAD || true)" = "$current" ]; then
         if [ "$applied" -eq 1 ]; then
+            GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false update-index -q --refresh || true
             GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false read-tree -m -u "$deploy_tree" "$base" ||
                 echo '工作区回退失败，请保留现场并核对 git status。' >&2
         fi
@@ -69,19 +100,10 @@ git reset -q "$base" -- "${protected[@]}"
 deploy_tree=$(git write-tree)
 unset GIT_INDEX_FILE
 
-git diff --no-renames --name-only -z --diff-filter=A "$base" "$deploy_tree" > "$tmp/added"
-while IFS= read -r -d '' path; do
-    if [ -e "$path" ] || [ -L "$path" ]; then fail "线上已有同名文件，请先核对：$path"; fi
-    parent=$path
-    while [[ "$parent" == */* ]]; do
-        parent=${parent%/*}
-        if [ -L "$parent" ] || { [ -e "$parent" ] && [ ! -d "$parent" ]; }; then
-            fail "上级路径阻碍部署，请先核对：$parent"
-        fi
-    done
-done < "$tmp/added"
+check_new_paths "$base" "$deploy_tree"
 
 cp "$git_dir/index" "$tmp/deploy-index"
+GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false update-index -q --refresh
 GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false read-tree -n -m -u "$base" "$deploy_tree"
 git update-ref refs/heads/master "$target" ''
 new_ref=1

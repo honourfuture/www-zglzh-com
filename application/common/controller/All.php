@@ -9,7 +9,6 @@ class All extends Controller
     var $_ref;
     var $_cl;
     var $_ac;
-    var $_tsp;
     var $_url;
 
     public function __construct()
@@ -18,13 +17,21 @@ class All extends Controller
         $this->_ref = mac_get_refer();
         $this->_cl = request()->controller();
         $this->_ac = request()->action();
-        $this->_tsp = date('Ymd');
+    }
+
+    private function pageCacheKey($tpl)
+    {
+        if (in_array($tpl, ['index/index', 'actor/detail', 'vod/show', 'vod/play', 'vod/player'], true)) {
+            $tpl .= '_20261202';
+        }
+        return $_SERVER['HTTP_HOST'] . '_' . MAC_MOB . '_' . $GLOBALS['config']['app']['cache_flag']
+            . '_' . $tpl . '_' . http_build_query(mac_param_url());
     }
 
     protected function load_page_cache($tpl,$type='html')
     {
         if(defined('ENTRANCE') && ENTRANCE == 'index' && $GLOBALS['config']['app']['cache_page'] ==1  && $GLOBALS['config']['app']['cache_time_page'] ) {
-            $cach_name = $_SERVER['HTTP_HOST']. '_'. MAC_MOB . '_'. $GLOBALS['config']['app']['cache_flag']. '_' .$tpl .'_'. http_build_query(mac_param_url());
+            $cach_name = $this->pageCacheKey($tpl);
             $res = Cache::get($cach_name);
             if ($res) {
                 // 修复后台开启页面缓存时，模板json请求解析问题
@@ -49,7 +56,7 @@ class All extends Controller
             $html = mac_compress_html($html);
         }
         if(defined('ENTRANCE') && ENTRANCE == 'index' && $GLOBALS['config']['app']['cache_page'] ==1  && $GLOBALS['config']['app']['cache_time_page'] ){
-            $cach_name = $_SERVER['HTTP_HOST']. '_'. MAC_MOB . '_'. $GLOBALS['config']['app']['cache_flag']. '_' . $tpl .'_'. http_build_query(mac_param_url());
+            $cach_name = $this->pageCacheKey($tpl);
             $res = Cache::set($cach_name,$html,$GLOBALS['config']['app']['cache_time_page']);
         }
         return $html;
@@ -557,7 +564,11 @@ class All extends Controller
         }
         else {
             $this->assign('player_data', '<script type="text/javascript">var player_aaaa=' . json_encode($player_info) . '</script>');
-            $this->assign('player_js', '<script type="text/javascript" src="' . MAC_PATH . 'static/js/playerconfig.js?t='.$this->_tsp.'"></script><script type="text/javascript" src="' . MAC_PATH . 'static/js/player.js?t=a'.$this->_tsp.'"></script>');
+            $configFile = ROOT_PATH . 'static/js/playerconfig.js';
+            $playerFile = ROOT_PATH . 'static/js/player.js';
+            $configVersion = is_file($configFile) ? filemtime($configFile) : 0;
+            $playerVersion = is_file($playerFile) ? filemtime($playerFile) : 0;
+            $this->assign('player_js', '<script type="text/javascript" src="' . MAC_PATH . 'static/js/playerconfig.js?v='.$configVersion.'"></script><script type="text/javascript" src="' . MAC_PATH . 'static/js/player.js?v='.$playerVersion.'"></script>');
         }
         $this->label_comment();
         return $info;

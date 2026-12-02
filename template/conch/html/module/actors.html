@@ -1,4 +1,13 @@
 {if$conch['home']['actor']['btn']==1}
+{php}
+$actorSettings = $conch['home']['actor'];
+$featuredActors = model('Actor')->listCacheData([
+    'num' => 6,
+    'level' => $actorSettings['level'],
+    'order' => $actorSettings['order'],
+    'by' => $actorSettings['by'],
+])['list'];
+{/php}
 <div class="container">
     <div class="hl-row-box">
         <div class="hl-rb-actor hl-tabs-item hl-swiper-item clearfix">
@@ -11,28 +20,37 @@
             <div class="row">
                 <div class="hl-list-wrap hl-tabs-swiper">
                 <ul class="hl-actor-list hl-actor-sm hl-tabs swiper-wrapper clearfix">
-                    {maccms:actor num="6" level="'.($conch['home']['actor']['level']).'" order="'.($conch['home']['actor']['order']).'" by="'.($conch['home']['actor']['by']).'"}
-                    <li class="hl-col-xs-5 hl-col-sm-3 hl-col-md-20w hl-col-lg-2 hl-tabs-btn{if$key==1} active{/if} hl-slide-swiper">
+                    {volist name="featuredActors" id="vo" key="actorIndex"}
+                    <li class="hl-col-xs-5 hl-col-sm-3 hl-col-md-20w hl-col-lg-2 hl-tabs-btn{if$actorIndex==1} active{/if} hl-slide-swiper">
                         {include file="widget/actor-item-sm"}
                     </li>
-                    {/maccms:actor}
+                    {/volist}
                 </ul>
                 </div>
             </div>
             <div class="row">
-                {maccms:actor num="6" level="'.($conch['home']['actor']['level']).'" order="'.($conch['home']['actor']['order']).'" by="'.($conch['home']['actor']['by']).'" id="vo1" key="key1"}
-                <div class="hl-list-wrap hl-list-swiper hl-tabs-box" style="display: {if condition="$key1 eq 1"}block{else}none{/if};">
+                {volist name="featuredActors" id="actor" key="actorIndex"}
+                {php}
+                $actorWorks = model('Vod')->listCacheData([
+                    'actorexact' => $actor['actor_name'],
+                    'type' => 'all',
+                    'num' => $actorSettings['vod_num'],
+                    'order' => $actorSettings['vod_order'],
+                    'by' => $actorSettings['vod_by'],
+                ])['list'];
+                {/php}
+                <div class="hl-list-wrap hl-list-swiper hl-tabs-box" style="display: {if condition="$actorIndex eq 1"}block{else}none{/if};">
                     <ul class="hl-vod-list hl-fadeIn swiper-wrapper clearfix">
-                    {maccms:vod num="'.($conch['home']['actor']['vod_num']).'" type="all" actor="'.$vo1['actor_name'].'" order="'.($conch['home']['actor']['vod_order']).'" by="'.($conch['home']['actor']['vod_by']).'"}
+                    {volist name="actorWorks" id="vo"}
                         <li class="hl-list-item hl-col-lg-2 hl-col-xs-4 hl-slide-swiper">
                         {include file="widget/vod-item"}
                         </li>
-                    {/maccms:vod}
-                    {if$key lt 1}
+                    {/volist}
+                    {empty name="actorWorks"}
                         <li class="hl-empty-wrap hl-text-center hl-col-xs-12">
-                            <i class="iconfont hl-icon-wushuju"></i><p>暂无{$vo1.actor_name}作品数据</p>
+                            <i class="iconfont hl-icon-wushuju"></i><p>暂无{$actor.actor_name}作品数据</p>
                         </li>
-                    {/if}
+                    {/empty}
                     </ul>
                     <div class="hl-goto-box hl-hide-sm">
                         <a class="hl-bg-subs hl-text-muted" href="{:mac_url('actor/index')}">更多{$conch['home']['actor']['title']|mac_default='荧幕热星'}<i class="iconfont hl-icon-jiantouyou"></i></a>
@@ -43,7 +61,7 @@
                         <a class="swiper-button-next" href="javascript:;"><i class="iconfont hl-icon-jiantouyou"></i></a>
                     </div>
                 </div>
-                {/maccms:actor}
+                {/volist}
             </div>
         </div>
     </div>

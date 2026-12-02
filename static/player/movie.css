@@ -1,0 +1,27 @@
+:root { color-scheme: dark; font: 14px/1.35 "Source Sans 3", "Microsoft YaHei", sans-serif; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body, #player, video { margin: 0; width: 100%; height: 100%; }
+#player { position: relative; overflow: hidden; background: #080a0c; color: #fafafa; }
+video { display: block; object-fit: contain; }
+.message { position: absolute; inset: 0 0 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+#status { margin: 4px 16px; padding: 5px 12px; border-radius: 4px; background: rgb(10 13 17 / 82%); text-align: center; }
+#status:empty { display: none; }
+#retry { pointer-events: auto; background: #e2ecfa; color: #152438; border-radius: 4px; padding: 0 18px; }
+#controls { position: absolute; inset: auto 0 0; padding: 0 12px 2px; padding-bottom: max(2px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgb(0 0 0 / 85%) 36%, rgb(0 0 0 / 92%)); }
+.playing.idle #controls { opacity: 0; pointer-events: none; }
+.playing.idle #controls:focus-within { opacity: 1; pointer-events: auto; }
+.row, .tools { display: flex; align-items: center; }
+.tools { margin-left: auto; }
+button, select { min-width: 44px; min-height: 44px; border: 0; color: inherit; background: transparent; font: inherit; cursor: pointer; }
+button:hover, select:hover { background: rgb(255 255 255 / 12%); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #b4d9ff; outline-offset: -3px; }
+select { appearance: none; text-align: center; text-align-last: center; }
+option { background: #161b20; color: white; }
+#seek { width: 100%; height: 34px; margin: 0; display: block; accent-color: #adcfee; cursor: pointer; }
+#seek:disabled { opacity: .5; }
+#clock { white-space: nowrap; color: #e0e5ec; font-variant-numeric: tabular-nums; }
+.play-icon { display: inline-block; vertical-align: middle; width: 0; height: 0; border: solid transparent; border-width: 8px 0 8px 13px; border-left-color: currentColor; }
+.playing .play-icon { width: 13px; height: 16px; border: solid currentColor; border-width: 0 4px; }
+@media (max-width: 390px) { #controls { padding-inline: 4px; } #clock { font-size: 12px; } }
+@media (max-height: 190px) { #seek { height: 24px; } .message { bottom: 62px; } }

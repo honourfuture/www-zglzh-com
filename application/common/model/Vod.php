@@ -18,34 +18,45 @@ class Vod extends Base {
     protected $insert     = [];
     protected $update     = [];
 
-    public function countData($where)
+    private function listQuery($query, $where, $bind)
     {
-        $where2='';
-        if(!empty($where['_string'])){
-            $where2 = $where['_string'];
+        if (isset($bind['actor_pattern'])) {
+            // 先扫描现有演员索引，再按演员串回表。二进制比较保留大小写和尾部空格的差异。
+            $query->table('(SELECT v.* FROM (
+                SELECT DISTINCT vod_actor AS names, BINARY vod_actor AS exact_names
+                FROM __VOD__
+                WHERE LOCATE(BINARY :actor_name, BINARY vod_actor) > 0
+                AND CONVERT(vod_actor USING utf8mb4) COLLATE utf8mb4_bin REGEXP :actor_pattern
+            ) credits STRAIGHT_JOIN __VOD__ v
+                ON v.vod_actor = credits.names AND BINARY v.vod_actor = credits.exact_names
+            ) matched_vod')->bind($bind);
+            $bind = null;
+        }
+        $whereSql = '';
+        if (is_array($where) && isset($where['_string'])) {
+            $whereSql = $where['_string'];
             unset($where['_string']);
         }
-        $total = $this->where($where)->where($where2)->count();
-        return $total;
+        return $query->where($where)->where($whereSql, $bind);
     }
 
-    public function listData($where,$order,$page=1,$limit=20,$start=0,$field='*',$addition=1,$totalshow=1)
+    public function countData($where, $bind = null)
+    {
+        return $this->listQuery($this->db(true, false), $where, $bind)->count();
+    }
+
+    public function listData($where,$order,$page=1,$limit=20,$start=0,$field='*',$addition=1,$totalshow=1,$bind=null)
     {
         if(!is_array($where)){
             $where = json_decode($where,true);
         }
-        $where2='';
-        if(!empty($where['_string'])){
-            $where2 = $where['_string'];
-            unset($where['_string']);
-        }
-
         $limit_str = ($limit * ($page-1) + $start) .",".$limit;
+        $total = 0;
         if($totalshow==1) {
-            $total = $this->where($where)->where($where2)->count();
+            $total = $this->countData($where, $bind);
         }
 
-        $list = Db::name('Vod')->field($field)->where($where)->where($where2)->order($order)->limit($limit_str)->select();
+        $list = $this->listQuery(Db::name('Vod'), $where, $bind)->field($field)->order($order)->limit($limit_str)->select();
 
         //分类
         $type_list = model('Type')->getCache('type_list');
@@ -401,6 +412,10 @@ class Vod extends Base {
             $where['vod_isend'] = $isend;
         }
 
+        $hasExactActor = array_key_exists('actorexact', $lp);
+        if ($hasExactActor) {
+            $actor = '';
+        }
         $vod_search = model('VodSearch');
         $vod_search_enabled = $vod_search->isFrontendEnabled();
         $max_id_count = $vod_search->maxIdCount;
@@ -482,6 +497,19 @@ class Vod extends Base {
                 $where['vod_director'] = ['like',mac_like_arr($director),'OR'];
             }
         }
+        $bind = null;
+        if ($hasExactActor) {
+            $actorName = is_string($lp['actorexact']) ? preg_replace('/^\s+|\s+$/u', '', $lp['actorexact']) : '';
+            if ($actorName !== null && $actorName !== '' && strpos(mac_format_text($actorName, true), ',') === false) {
+                // 匹配完整成员，兼容历史数据的分隔符，同时保留姓名内部的空格。
+                $separator = ',|，|、|/|[|]';
+                $padding = '([[:space:]]|　)*';
+                $bind['actor_name'] = $actorName;
+                $bind['actor_pattern'] = '(^|' . $separator . ')' . $padding . preg_quote($actorName) . $padding . '(' . $separator . '|$)';
+            } else {
+                $where['_string'] = empty($where['_string']) ? '1 = 0' : $where['_string'] . ' AND 1 = 0';
+            }
+        }
         if(in_array($plot,['0','1'])){
             $where['vod_plot'] = $plot;
         }
@@ -503,7 +531,7 @@ class Vod extends Base {
         if($by=='rnd'){
             $use_rand = true;
             $algo2_threshold = 2000;
-            $data_count = $this->countData($where);
+            $data_count = $this->countData($where, $bind);
             $where_string_addon = "";
             if ($data_count > $algo2_threshold) {
                 $row = $this->field("MAX(vod_id) AS id_max, MIN(vod_id) AS id_min")->find();
@@ -544,6 +572,9 @@ class Vod extends Base {
         }
         $order= 'vod_'.$by .' ' . $order;
         $where_cache = $where;
+        if ($bind) {
+            $where_cache['bindings'] = $bind;
+        }
         if($use_rand){
             unset($where_cache['vod_id']);
             $where_cache['order'] = 'rnd';
@@ -555,7 +586,7 @@ class Vod extends Base {
             $cachetime = $GLOBALS['config']['app']['cache_time'];
         }
         if($GLOBALS['config']['app']['cache_core']==0 || empty($res)) {
-            $res = $this->listData($where, $order, $page, $num, $start,'*',1, $totalshow);
+            $res = $this->listData($where, $order, $page, $num, $start,'*',1, $totalshow, $bind);
             if($GLOBALS['config']['app']['cache_core']==1) {
                 Cache::set($cach_name, $res, $cachetime);
             }

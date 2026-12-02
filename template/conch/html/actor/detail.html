@@ -71,8 +71,15 @@
                         </div>
                         <div class="hl-tabs-box hl-fadeIn" style="display:none;">
                             {maccms:type ids="parent" order="asc" by="sort" id="vo1" key="key1" flag="vod"}
-                            {maccms:vod type="'.$vo1['type_id'].'" actor="'.$obj['actor_name'].'" order="desc" by="time"}{/maccms:vod}
-                            {if$key gt 0}
+                            {php}
+                            $creditedWorks = model('Vod')->listCacheData([
+                                'type' => $vo1['type_id'],
+                                'actorexact' => $obj['actor_name'],
+                                'order' => 'desc',
+                                'by' => 'time',
+                            ])['list'];
+                            {/php}
+                            {notempty name="creditedWorks"}
                             <div class="hl-row-box">
                                 <div class="hl-rb-vod hl-swiper-item clearfix">
                                     <div class="hl-rb-head clearfix">
@@ -85,11 +92,11 @@
                                     <div class="row">
                                         <div class="hl-list-wrap{if in_array($vo1.type_id, explode(',',$id))} hl-wide-wrap{/if} hl-list-vn hl-list-swiper2">
                                             <ul class="hl-vod-list{if in_array($vo1.type_id, explode(',',$id))} hl-wide-list{/if} swiper-wrapper clearfix">
-                                            {maccms:vod type="'.$vo1['type_id'].'" actor="'.$obj['actor_name'].'" order="desc" by="time"}
+                                            {volist name="creditedWorks" id="vo"}
                                                 <li class="hl-list-item{if in_array($vo1.type_id, explode(',',$id))} hl-col-xs-6{else/} hl-col-xs-4{/if} hl-col-sm-3 hl-col-lg-20w hl-slide-swiper">
                                                 {include file="widget/vod-item"}
                                                 </li>
-                                            {/maccms:vod}
+                                            {/volist}
                                             </ul>
                                             <div class="hl-ls-arrow hl-hidden-xs">
                                                 <a class="swiper-button-prev" href="javascript:;"><i class="iconfont hl-icon-jiantouzuo"></i></a>
@@ -100,7 +107,7 @@
                                     </div>
                                 </div>
                             </div>
-                            {/if}
+                            {/notempty}
                             {/maccms:type}
                         </div>
                         <div class="hl-tabs-box hl-fadeIn" style="display:none;">
