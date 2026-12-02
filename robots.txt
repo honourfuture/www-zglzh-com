@@ -1,2 +1,1 @@
-User-agent: *
-Disallow:
+User-agent: MJ12botDisallow: /User-agent: MJ12botDisallow: /User-agent: SemrushBotDisallow: /User-agent: dotbotDisallow: /User-agent: DataForSeoBotDisallow: /User-agent: * sitemap: https://www.zglzh.com/rss/index.xml

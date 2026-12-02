@@ -69,6 +69,7 @@
                                 <div class="hl-actor-conts">{$obj.actor_content|mac_default='暂无相关介绍'}</div>
                             </div>
                         </div>
+                        </div>
                         <div class="hl-tabs-box hl-fadeIn" style="display:none;">
                             {maccms:type ids="parent" order="asc" by="sort" id="vo1" key="key1" flag="vod"}
                             {maccms:vod type="'.$vo1['type_id'].'" actor="'.$obj['actor_name'].'" order="desc" by="time"}{/maccms:vod}
