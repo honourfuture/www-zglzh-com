@@ -1,5 +1,30 @@
 # 修改记录
 
+## 2026-12-02 · 数据库凭据改为站点私有配置
+
+应用和安装器通过 `application/database.php` 读取数据库配置。仓库只提供加载器及空凭据样例。已有安装可把原有完整配置保存在 `application/database.local.php`，该文件受 Git 忽略。新站也可以复制 [database.example.php](../application/database.example.php) 为同目录下的 `database.local.php` 并填写连接信息。请按 PHP 工作进程的身份限制文件读取权限。
+
+服务进程的环境变量按字段覆盖私有文件，未设置的字段依次使用私有文件和加载器默认值。支持 `MACCMS_DB_HOSTNAME`、`MACCMS_DB_HOSTPORT`、`MACCMS_DB_DATABASE`、`MACCMS_DB_USERNAME`、`MACCMS_DB_PASSWORD`、`MACCMS_DB_PREFIX`、`MACCMS_DB_CHARSET`、`MACCMS_DB_DSN`。显式空值同样会覆盖文件值。使用 PHP-FPM 时应将所需变量传入运行站点的进程。使用安装向导时，带库名的 DSN 应指向已经存在且与安装设置一致的数据库。
+
+### 已有站点升级
+
+先备份当前站点配置，再使用下面的命令从站点根目录运行新版本的部署脚本。脚本为旧站保留当时实际使用的数据库配置，把它作为私有文件供新加载器读取。私有文件已存在且与旧配置不一致时，脚本会停止并保留两份文件，供站长核对。
+
+```bash
+git fetch origin refs/heads/master:refs/remotes/origin/master &&
+  (set -o pipefail; git show origin/master:scripts/adopt-production-master.sh | bash)
+```
+
+通过其他方式更新代码时，请在覆盖旧版 `application/database.php` **之前**把它保存在站点的 `application/database.local.php`。更新后用实际运行站点的 PHP 环境测试数据库连接。此前提交的口令仍存在于 Git 历史中。若旧口令仍有效，请协调使用该账号的应用后在数据库中轮换，并更新各自的私有配置。
+
+### 验证
+
+- 本地同步后核对了私有配置与同步前原件的完整字节，并通过 ThinkPHP 使用原连接执行只读查询、读取已有分类。
+- PHP 7.0 和 7.4 使用合成数据验证了默认值、完整旧配置、自定义表前缀和连接参数、环境变量覆盖、空值及特殊字符，并通过 ThinkPHP 配置读取。
+- 安装器测试覆盖首次写入、保护加载器、环境变量口令未写入站点文件、有效连接发生变化时要求重新测试，以及临时文件清理。
+- 在独立 MySQL 5.7 实例和站点副本上使用 PHP 7.4 完成 HTTP 安装，验证了环境变量冲突提示、26 张自定义前缀数据表和安装锁。
+- 在隔离 Git 仓库中分别模拟线上快照首切和已有主线升级，核对了旧配置的完整字节、重复执行、配置冲突及引用更新失败后的回退和重试。
+
 ## 2026-12-02 · 修复线上明星作品、分类年份和播放器
 
 - “荧幕热星”的标签和作品面板复用同一份演员列表。首页和演员详情按完整主演姓名查询，兼容中英文逗号、顿号、斜杠和竖线分隔的旧数据。没有匹配作品时显示空状态。

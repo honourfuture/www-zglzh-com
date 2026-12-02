@@ -11,42 +11,42 @@
         <div class="layui-form-item">
             <label class="layui-form-label">{:lang('install/server_address')}</label>
             <div class="layui-input-inline w200">
-                <input type="text" class="layui-input" name="hostname" lay-verify="title" value="127.0.0.1">
+                <input type="text" class="layui-input" name="hostname" lay-verify="title" {if condition="isset($databaseEnv['hostname'])"}disabled placeholder="MACCMS_DB_HOSTNAME"{else}value="127.0.0.1"{/if}>
             </div>
             <div class="layui-form-mid layui-word-aux">{:lang('install/server_address_tip')}</div>
         </div>
         <div class="layui-form-item">
             <label class="layui-form-label">{:lang('install/database_port')}</label>
             <div class="layui-input-inline w200">
-                <input type="text" class="layui-input" name="hostport" lay-verify="title" value="3306">
+                <input type="text" class="layui-input" name="hostport" lay-verify="title" {if condition="isset($databaseEnv['hostport'])"}disabled placeholder="MACCMS_DB_HOSTPORT"{else}value="3306"{/if}>
             </div>
             <div class="layui-form-mid layui-word-aux">{:lang('install/database_port_tip')}</div>
         </div>
         <div class="layui-form-item">
             <label class="layui-form-label">{:lang('install/database_name')}</label>
             <div class="layui-input-inline w200">
-                <input type="text" class="layui-input" name="database" lay-verify="title">
+                <input type="text" class="layui-input" name="database" lay-verify="title" {if condition="isset($databaseEnv['database'])"}disabled placeholder="MACCMS_DB_DATABASE"{/if}>
             </div>
             <div class="layui-form-mid layui-word-aux">{:lang('install/database_name_tip')}</div>
         </div>
         <div class="layui-form-item">
             <label class="layui-form-label">{:lang('install/database_username')}</label>
             <div class="layui-input-inline w200">
-                <input type="text" class="layui-input" name="username" lay-verify="title">
+                <input type="text" class="layui-input" name="username" lay-verify="title" {if condition="isset($databaseEnv['username'])"}disabled placeholder="MACCMS_DB_USERNAME"{/if}>
             </div>
             <div class="layui-form-mid layui-word-aux">{:lang('install/database_username_tip')}</div>
         </div>
         <div class="layui-form-item">
             <label class="layui-form-label">{:lang('install/database_pass')}</label>
             <div class="layui-input-inline w200">
-                <input type="password" class="layui-input" name="password" lay-verify="title">
+                <input type="password" class="layui-input" name="password" lay-verify="title" {if condition="isset($databaseEnv['password'])"}disabled placeholder="MACCMS_DB_PASSWORD"{/if}>
             </div>
             <div class="layui-form-mid layui-word-aux">{:lang('install/database_pass_tip')}</div>
         </div>
         <div class="layui-form-item">
             <label class="layui-form-label">{:lang('install/database_pre')}</label>
             <div class="layui-input-inline w200">
-                <input type="text" class="layui-input" name="prefix" lay-verify="title" value="mac_">
+                <input type="text" class="layui-input" name="prefix" lay-verify="title" {if condition="isset($databaseEnv['prefix'])"}disabled placeholder="MACCMS_DB_PREFIX"{else}value="mac_"{/if}>
             </div>
             <div class="layui-form-mid layui-word-aux">{:lang('install/database_pre_tip')}</div>
         </div>

@@ -36,3 +36,7 @@ node_modules/
 /*.rar
 /*.sql
 /*.sql.gz
+
+# Site-owned database connection settings
+/application/database.local.php
+/application/.database-local-*

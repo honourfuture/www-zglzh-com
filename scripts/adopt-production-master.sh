@@ -5,6 +5,9 @@ set -eu
 fail() { echo "$*" >&2; exit 1; }
 cd "$(git rev-parse --show-toplevel)"
 git_dir=$(cd "$(git rev-parse --git-dir)" && pwd)
+lock="$git_dir/adopt-master.lock"
+mkdir "$lock" || fail '部署正在执行或上次部署意外中断，请核对后重试。'
+trap 'rmdir "$lock"' EXIT
 base=1caa8b47882a2a3e68cb1a3aefe513da730b747b
 first_merge=253b0f5553fab7978cf7295b81cb9d83b46f0e39
 bootstrap=0cf6ace953c35db898dc3cc6f112361218f57a43
@@ -24,6 +27,18 @@ else
     fi
 fi
 
+database=application/database.php
+private=application/database.local.php
+old_database=174136cae78171798bd1160920126c037df26456
+reviewed_loader=e5e48984fe1811afe4ded7fce70877636437e1e9
+migrate=0
+if [ "$(git rev-parse "$head:$database")" != "$(git rev-parse "$target:$database")" ]; then
+    [ "$(git rev-parse "$head:$database")" = "$old_database" ] &&
+        [ "$(git rev-parse "$target:$database")" = "$reviewed_loader" ] ||
+        fail '数据库加载器有未经审核的变更。'
+    migrate=1
+fi
+if git cat-file -e "$target:$private" 2>/dev/null; then fail '发布版本包含站点私有数据库配置。'; fi
 protected=(
     index.html wap_index.html map.html install.php
     application/database.php application/extra/bind.php application/extra/cjfaves.php
@@ -32,7 +47,7 @@ protected=(
     static/js/playerconfig.js static/js/tj.js template/conch/asset/admin/conchvip.php
 )
 tmp=$(mktemp -d "$git_dir/adopt-master.XXXXXXXX")
-trap 'rm -rf -- "$tmp"' EXIT
+trap 'rm -rf -- "$tmp"; rmdir "$lock"' EXIT
 check_new_paths() {
     local path parent
     git diff --no-renames --name-only -z --diff-filter=A "$1" "$2" > "$tmp/added"
@@ -53,7 +68,10 @@ guard_from=$bootstrap
 if [ "$current" = refs/heads/master ]; then guard_from=$head; fi
 git diff --no-renames --name-only -z "$guard_from" "$target" > "$tmp/changed"
 while IFS= read -r -d '' path; do
+    if [ "$migrate" -eq 1 ] && [ "$path" = "$database" ]; then continue; fi
     case "$path" in
+        application/database.local.php|application/database.local.php/*)
+            fail '提交改动涉及站点私有数据库配置。' ;;
         runtime|runtime/*|upload|upload/*|.well-known|.well-known/*|application/data/backup|application/data/backup/*|backup|backup/*|backups|backups/*|*.tar.gz)
             fail "提交改动涉及线上数据：$path" ;;
     esac
@@ -63,28 +81,39 @@ while IFS= read -r -d '' path; do
         esac
     done
 done < "$tmp/changed"
-if [ "$current" = refs/heads/master ]; then
+if [ "$current" = refs/heads/master ] && [ "$migrate" -eq 0 ]; then
     check_new_paths "$head" "$target"
     git -c core.fileMode=false merge --ff-only "$target"
     git branch --set-upstream-to=origin/master master
     echo "master 已部署 $(git rev-parse --short HEAD)"
     exit 0
 fi
+# Keep both deployment paths on the protected-tree path for the single
+# reviewed database migration. The real database file never enters an index.
+start=$head
 new_ref=0
+db_tmp=
 applied=0
 index_changed=0
 cleanup() {
     rc=$?
     trap - EXIT
-    if [ "$rc" -ne 0 ] && [ "$(git symbolic-ref -q HEAD || true)" = "$current" ]; then
+    if [ "$rc" -ne 0 ] && [ "$(git rev-parse HEAD)" = "$start" ]; then
+        if [ -n "$db_tmp" ] && [ -f "$db_tmp/previous.php" ] &&
+                [ ! -e "$db_tmp/loader.php" ]; then
+            mv -fT -- "$db_tmp/previous.php" "$database" ||
+                echo '数据库配置回退失败，完整原件仍保存在私有配置文件中。' >&2
+        fi
         if [ "$applied" -eq 1 ]; then
             GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false update-index -q --refresh || true
-            GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false read-tree -m -u "$deploy_tree" "$base" ||
+            GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false read-tree -m -u "$deploy_tree" "$start" ||
                 echo '工作区回退失败，请保留现场并核对 git status。' >&2
         fi
-        if [ "$index_changed" -eq 1 ]; then git read-tree "$base"; fi
+        if [ "$index_changed" -eq 1 ]; then git read-tree "$start"; fi
         if [ "$new_ref" -eq 1 ]; then git update-ref -d refs/heads/master "$target"; fi
     fi
+    if [ -n "$db_tmp" ]; then rm -rf -- "$db_tmp"; fi
+    rmdir "$lock"
     rm -rf -- "$tmp"
     exit "$rc"
 }
@@ -96,24 +125,60 @@ trap 'exit 143' TERM
 # snapshot on both sides, so Git never writes their live contents.
 export GIT_INDEX_FILE="$tmp/tree-index"
 git read-tree "$target"
-git reset -q "$base" -- "${protected[@]}"
+git reset -q "$start" -- "${protected[@]}"
 deploy_tree=$(git write-tree)
 unset GIT_INDEX_FILE
 
-check_new_paths "$base" "$deploy_tree"
+check_new_paths "$start" "$deploy_tree"
 
 cp "$git_dir/index" "$tmp/deploy-index"
 GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false update-index -q --refresh
-GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false read-tree -n -m -u "$base" "$deploy_tree"
-git update-ref refs/heads/master "$target" ''
-new_ref=1
-GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false read-tree -m -u "$base" "$deploy_tree"
+GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false read-tree -n -m -u "$start" "$deploy_tree"
+if [ "$migrate" -eq 1 ]; then
+    [ ! -L application ] && [ -f "$database" ] && [ ! -L "$database" ] ||
+        fail '当前数据库配置不属于可迁移的普通文件。'
+    db_tmp=$(mktemp -d application/.deploy-db.XXXXXXXX)
+    git cat-file blob "$reviewed_loader" > "$db_tmp/loader.php"
+    chmod 644 "$db_tmp/loader.php"
+    if cmp -s "$db_tmp/loader.php" "$database"; then
+        # A retry can find the reviewed loader already installed.
+        [ -f "$private" ] && [ ! -L "$private" ] ||
+            fail '已安装加载器，但缺少有效的私有配置。'
+    else
+        # Refuse to relocate custom loader scripts. Accept the two literal
+        # array forms used by the CMS distribution and its installer.
+        grep -Eq '^[[:space:]]*return[[:space:]]*(\[|array[[:space:]]*\()' "$database" ||
+            fail '旧数据库配置格式需要人工核对。'
+        if [ -e "$private" ] || [ -L "$private" ]; then
+            [ -f "$private" ] && [ ! -L "$private" ] && cmp -s "$database" "$private" ||
+                fail '现有私有配置与当前数据库配置不同，已保留原文件。'
+        else
+            # Same-directory hard link retains the PHP worker's access and
+            # publishes all bytes atomically without overwriting a private file.
+            ln -T -- "$database" "$private" || fail '无法保全原配置，请核对私有文件权限。'
+        fi
+    fi
+fi
+if [ "$current" != refs/heads/master ]; then
+    git update-ref refs/heads/master "$target" ''
+    new_ref=1
+fi
+GIT_INDEX_FILE="$tmp/deploy-index" git -c core.fileMode=false read-tree -m -u "$start" "$deploy_tree"
 applied=1
 
 # The real index now records master, including the installer tracked there.
 # This final index-only operation keeps the site's installer absent.
 git read-tree "$target"
 index_changed=1
-git symbolic-ref HEAD refs/heads/master
+if [ "$migrate" -eq 1 ] && ! cmp -s "$db_tmp/loader.php" "$database"; then
+    cmp -s "$private" "$database" || fail '迁移期间数据库配置发生变化。'
+    ln -T -- "$database" "$db_tmp/previous.php"
+    mv -fT -- "$db_tmp/loader.php" "$database"
+fi
+if [ "$current" = refs/heads/master ]; then
+    git update-ref refs/heads/master "$target" "$start"
+else
+    git symbolic-ref HEAD refs/heads/master
+fi
 git branch --set-upstream-to=origin/master master
 echo "线上已切换到 master $(git rev-parse --short HEAD)"

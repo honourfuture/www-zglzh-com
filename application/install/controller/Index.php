@@ -7,6 +7,25 @@ use think\Request;
 
 class Index extends Controller
 {
+    private static $databaseFields = ['hostname', 'hostport', 'database', 'username', 'password', 'prefix'];
+
+    private function databaseEnvironment()
+    {
+        $fields = [];
+        foreach (self::$databaseFields as $field) {
+            if (getenv('MACCMS_DB_' . strtoupper($field)) !== false) {
+                $fields[$field] = true;
+            }
+        }
+        return $fields;
+    }
+
+    private function databaseFileWritable()
+    {
+        $path = APP_PATH . 'database.local.php';
+        return is_writable(dirname($path)) && !is_link($path)
+            && (!file_exists($path) || (is_file($path) && is_readable($path) && is_writable($path)));
+    }
 
     /**
      * 构造方法
@@ -99,6 +118,7 @@ class Index extends Controller
         $install_dir = $_SERVER["SCRIPT_NAME"];
         $install_dir = mac_substring($install_dir, strripos($install_dir, "/")+1);
         $this->assign('install_dir',$install_dir);
+        $this->assign('databaseEnv', $this->databaseEnvironment());
         return $this->fetch('install@index/step3');
     }
     
@@ -109,11 +129,30 @@ class Index extends Controller
     private function step4()
     {
         if ($this->request->isPost()) {
-            if (!is_writable(APP_PATH.'database.php')) {
-                return $this->error('[app/database.php]'.lang('install/write_read_err'));
+            session('install_database_check', null);
+            if (!$this->databaseFileWritable()) {
+                return $this->error('[application/database.local.php]' . lang('install/write_read_err'));
             }
-            $data = input('post.');
-            $data['type'] = 'mysql';
+            $effective = include APP_PATH . 'database.php';
+            $posted = input('post.');
+            $overrides = ['type' => 'mysql'];
+            $environment = $this->databaseEnvironment();
+            foreach (self::$databaseFields as $field) {
+                if (isset($environment[$field])) {
+                    if (isset($posted[$field]) && $posted[$field] !== $effective[$field]) {
+                        return $this->error('数据库表单与环境变量 MACCMS_DB_' . strtoupper($field) . ' 不一致');
+                    }
+                } else {
+                    if (isset($posted[$field]) && !is_string($posted[$field])) {
+                        return $this->error(lang('param') . ' ' . $field);
+                    }
+                    $overrides[$field] = isset($posted[$field]) ? $posted[$field] : '';
+                }
+            }
+            $effective = array_replace($effective, $overrides);
+            $cover = isset($posted['cover']) ? $posted['cover'] : '';
+            $data = $effective;
+            $data['cover'] = $cover;
             $rule = [
                 'hostname|'.lang('install/server_address') => 'require',
                 'hostport|'.lang('install/database_port') => 'require|number',
@@ -126,45 +165,32 @@ class Index extends Controller
             if (true !== $validate) {
                 return $this->error($validate);
             }
-            $cover = $data['cover'];
-            unset($data['cover']);
-            $config = include APP_PATH.'database.php';
-            foreach ($data as $k => $v) {
-                if (array_key_exists($k, $config) === false) {
-                    return $this->error(lang('param').''.$k.''.lang('install/not_found'));
-                }
+            // 测试最终生效的端口、DSN、字符集及连接参数。
+            $database = $effective['database'];
+            $server = $effective;
+            $server['database'] = '';
+            try {
+                $db = Db::connect($server);
+                $selected = $db->query('SELECT DATABASE() AS current_database');
+            } catch (\Exception $e) {
+                return $this->error(lang('install/database_connect_err'));
             }
-            // 不存在的数据库会导致连接失败
-            $database = $data['database'];
-            unset($data['database']);
-            // 创建数据库连接
-            $db_connect = Db::connect($data);
-            // 检测数据库连接
-            try{
-                $db_connect->execute('select version()');
-            }catch(\Exception $e){
-                $this->error(lang('install/database_connect_err'));
+            if (!empty($server['dsn']) && $selected[0]['current_database'] !== $database) {
+                return $this->error('DSN 选定的数据库与安装数据库不一致');
             }
-
-            // 生成数据库配置文件
-            $data['database'] = $database;
-            self::mkDatabase($data);
-
-
-            // 不覆盖检测是否已存在数据库
-            if (!$cover) {
-                $check = $db_connect->execute('SELECT * FROM information_schema.schemata WHERE schema_name="'.$database.'"');
-                if ($check) {
-                    $this->success(lang('install/database_name_haved'),'');
-                }
-            }
-            // 创建数据库
-            if (!$db_connect->execute("CREATE DATABASE IF NOT EXISTS `{$database}` DEFAULT CHARACTER SET utf8")) {
-                return $this->error($db_connect->getError());
+            $exists = !$cover && $db->query(
+                'SELECT SCHEMA_NAME FROM information_schema.schemata WHERE schema_name = ?', [$database]
+            );
+            if (!$exists) {
+                $quotedName = str_replace("`", "``", $database);
+                $db->execute("CREATE DATABASE IF NOT EXISTS `{$quotedName}` DEFAULT CHARACTER SET utf8");
             }
 
-
-            return $this->success(lang('install/database_connect_ok'), '');
+            if (!$this->mkDatabase($overrides) || (include APP_PATH . 'database.php') !== $effective) {
+                return $this->error('[application/database.local.php]' . lang('write_err_database'));
+            }
+            session('install_database_check', hash('sha256', serialize($effective)));
+            return $this->success(lang($exists ? 'install/database_name_haved' : 'install/database_connect_ok'), '');
         } else {
             return $this->error(lang('install/access_denied'));
         }
@@ -182,7 +208,7 @@ class Index extends Controller
         $initdata = input('post.initdata');
 
         $config = include APP_PATH.'database.php';
-        if (empty($config['hostname']) || empty($config['database']) || empty($config['username'])) {
+        if (session('install_database_check') !== hash('sha256', serialize($config)) || config('database') != $config) {
             return $this->error(lang('install/please_test_connect'));
         }
         if (empty($account) || empty($password)) {
@@ -305,7 +331,7 @@ class Index extends Controller
     private function checkDir()
     {
         $items = [
-            ['file', './application/database.php', lang('install/read_and_write'), lang('install/read_and_write'), 'ok'],
+            ['database', './application/database.local.php', lang('install/read_and_write'), lang('install/read_and_write'), 'ok'],
             ['file', './application/route.php', lang('install/read_and_write'), lang('install/read_and_write'), 'ok'],
             ['dir', './application/extra', lang('install/read_and_write'), lang('install/read_and_write'), 'ok'],
             ['dir', './application/data/backup', lang('install/read_and_write'), lang('install/read_and_write'), 'ok'],
@@ -314,7 +340,13 @@ class Index extends Controller
             ['dir', './upload', lang('install/read_and_write'), lang('install/read_and_write'), 'ok'],
         ];
         foreach ($items as &$v) {
-            if ($v[0] == 'dir') {// 文件夹
+            if ($v[0] == 'database') {
+                if (!$this->databaseFileWritable()) {
+                    $v[3] = lang('install/not_writable');
+                    $v[4] = 'no';
+                    session('install_error', true);
+                }
+            } elseif ($v[0] == 'dir') {// 文件夹
                 if(!is_writable($v[1])) {
                     if(is_dir($v[1])) {
                         $v[3] = lang('install/not_writable');
@@ -368,76 +400,46 @@ class Index extends Controller
         return $items;
     }
     
-    /**
-     * 生成数据库配置文件
-     * @return array
-     */
-    private function mkDatabase(array $data)
+    private function mkDatabase(array $overrides)
     {
-        $code = <<<INFO
-<?php
-// +----------------------------------------------------------------------
-// | ThinkPHP [ WE CAN DO IT JUST THINK ]
-// +----------------------------------------------------------------------
-// | Copyright (c) 2006~2016 http://thinkphp.cn All rights reserved.
-// +----------------------------------------------------------------------
-// | Licensed ( http://www.apache.org/licenses/LICENSE-2.0 )
-// +----------------------------------------------------------------------
-// | Author: liu21st <liu21st@gmail.com>
-// +----------------------------------------------------------------------
-return [
-    // 数据库类型
-    'type'            => 'mysql',
-    // 服务器地址
-    'hostname'        => '{$data['hostname']}',
-    // 数据库名
-    'database'        => '{$data['database']}',
-    // 用户名
-    'username'        => '{$data['username']}',
-    // 密码
-    'password'        => '{$data['password']}',
-    // 端口
-    'hostport'        => '{$data['hostport']}',
-    // 连接dsn
-    'dsn'             => '',
-    // 数据库连接参数
-    'params'          => [],
-    // 数据库编码默认采用utf8
-    'charset'         => 'utf8',
-    // 数据库表前缀
-    'prefix'          => '{$data['prefix']}',
-    // 数据库调试模式
-    'debug'           => false,
-    // 数据库部署方式:0 集中式(单一服务器),1 分布式(主从服务器)
-    'deploy'          => 0,
-    // 数据库读写是否分离 主从式有效
-    'rw_separate'     => false,
-    // 读写分离后 主服务器数量
-    'master_num'      => 1,
-    // 指定从服务器序号
-    'slave_no'        => '',
-    // 是否严格检查字段是否存在
-    'fields_strict'   => false,
-    // 数据集返回类型
-    'resultset_type'  => 'array',
-    // 自动写入时间戳字段
-    'auto_timestamp'  => false,
-    // 时间字段取出后的默认时间格式
-    'datetime_format' => 'Y-m-d H:i:s',
-    // 是否需要进行SQL性能分析
-    'sql_explain'     => false,
-    // Builder类
-    'builder'         => '',
-    // Query类
-    'query'           => '\\think\\db\\Query',
-];
-INFO;
-        file_put_contents(APP_PATH.'database.php', $code);
-        // 判断写入是否成功
-        $config = include APP_PATH.'database.php';
-        if (empty($config['database']) || $config['database'] != $data['database']) {
-            return $this->error('[application/database.php]'.lang('write_err_database'));
-            exit;
+        $path = APP_PATH . 'database.local.php';
+        $local = is_file($path) ? include $path : [];
+        if (!is_array($local)) {
+            return false;
+        }
+        // 保留站点自定义的连接选项，环境变量中的密码不会被复制到磁盘。
+        $local = array_replace($local, $overrides);
+        $code = "<?php\nreturn " . var_export($local, true) . ";\n";
+        $temporary = dirname($path) . '/' . uniqid('.database-local-', true) . '.php';
+        $mask = umask(0077);
+        try {
+            $stream = @fopen($temporary, 'xb');
+        } finally {
+            umask($mask);
+        }
+        if (!$stream) {
+            return false;
+        }
+        try {
+            if (fwrite($stream, $code) !== strlen($code) || !fflush($stream)) {
+                return false;
+            }
+            fclose($stream);
+            $stream = null;
+            if ((include $temporary) !== $local || !rename($temporary, $path)) {
+                return false;
+            }
+            if (function_exists('opcache_invalidate')) {
+                @opcache_invalidate($path, true);
+            }
+            return true;
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+            if (is_file($temporary)) {
+                unlink($temporary);
+            }
         }
     }
 }

@@ -8,17 +8,17 @@
 // +----------------------------------------------------------------------
 // | Author: liu21st <liu21st@gmail.com>
 // +----------------------------------------------------------------------
-return [
+$config = [
     // 数据库类型
     'type'            => 'mysql',
     // 服务器地址
     'hostname'        => '127.0.0.1',
     // 数据库名
-    'database'        => 'www.zglzh.com',
+    'database'        => '',
     // 用户名
-    'username'        => 'root',
+    'username'        => '',
     // 密码
-    'password'        => '123456',
+    'password'        => '',
     // 端口
     'hostport'        => '3306',
     // 连接dsn
@@ -54,3 +54,21 @@ return [
     // Query类
     'query'           => '\think\db\Query',
 ];
+
+$siteFile = __DIR__ . '/database.local.php';
+if (is_file($siteFile)) {
+    $siteConfig = require $siteFile;
+    if (!is_array($siteConfig)) {
+        throw new \RuntimeException('数据库站点配置必须返回数组。');
+    }
+    $config = array_replace($config, $siteConfig);
+}
+
+foreach (['hostname', 'hostport', 'database', 'username', 'password', 'prefix', 'charset', 'dsn'] as $key) {
+    $value = getenv('MACCMS_DB_' . strtoupper($key));
+    if ($value !== false) {
+        $config[$key] = $value;
+    }
+}
+
+return $config;
