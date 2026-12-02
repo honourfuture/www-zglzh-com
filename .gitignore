@@ -3,6 +3,8 @@
 *.DS_Store
 /vendor
 .env
+.env.*
+!.env.example
 .tags*
 .swp
 sftp-config*
@@ -14,3 +16,23 @@ nohup*
 .well-known
 /upload
 node_modules/
+
+# CMS-generated public pages
+/index.html
+/wap_index.html
+/map.html
+
+# Runtime files, database exports and hosting backups
+/runtime/*
+!/runtime/.gitignore
+!/runtime/index.html
+/application/data/backup/database/*
+!/application/data/backup/database/index.html
+/*.tar
+/*.tar.*
+/*.tgz
+/*.zip
+/*.7z
+/*.rar
+/*.sql
+/*.sql.gz

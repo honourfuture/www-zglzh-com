@@ -118,10 +118,16 @@ class System extends Base
 
 
             $tj = $config_new['site']['site_tj'];
-            if(strpos($tj,'document.w') ===false){
-                $tj = 'document.write(\'' . str_replace("'","\'",$tj) . '\')';
+            if (strpos($tj, 'document.w') === false) {
+                $html = json_encode($tj, JSON_HEX_TAG | JSON_UNESCAPED_SLASHES);
+                if ($html === false) {
+                    return $this->error(lang('save_err'));
+                }
+                $tj = 'document.write(' . $html . ');';
             }
-            $res = @fwrite(fopen('./static/js/tj.js', 'wb'), $tj);
+            if (file_put_contents('./static/js/tj.js', $tj, LOCK_EX) !== strlen($tj)) {
+                return $this->error(lang('save_err'));
+            }
 
             $res = mac_arr2file(APP_PATH . 'extra/maccms.php', $config_new);
             if ($res === false) {

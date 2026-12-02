@@ -1,1 +1,1 @@
-document.write('')
+document.write("\u003Cscript\u003E\r\nvar _hmt = _hmt || [];\r\n(function() {\r\n  var hm = document.createElement(\"script\");\r\n  hm.src = \"https://hm.baidu.com/hm.js?2a2a14c3cc06f638062682e226a2113d\";\r\n  var s = document.getElementsByTagName(\"script\")[0]; \r\n  s.parentNode.insertBefore(hm, s);\r\n})();\r\n\u003C/script\u003E\r\n");
