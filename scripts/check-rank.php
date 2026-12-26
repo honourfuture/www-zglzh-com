@@ -25,7 +25,8 @@ function checkRankPage($origin, $path, $selected)
     preg_match_all('~class="hl-item-hits">\s*<span[^>]*>(\d+)</span>~', $html, $hits);
     $sorted = $hits[1];
     rsort($sorted, SORT_NUMERIC);
-    if (!$sorted || count($sorted) > $top[1] || $sorted !== $hits[1]
+    $empty = strpos($html, 'class="hl-rank-empty ') !== false;
+    if ($empty !== empty($sorted) || count($sorted) > $top[1] || $sorted !== $hits[1]
         || count($sorted) !== substr_count($html, 'class="hl-item-num"')) {
         throw new RuntimeException($path . ' 榜单条数或人气排序不正确');
     }

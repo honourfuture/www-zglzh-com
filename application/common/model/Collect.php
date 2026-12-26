@@ -393,6 +393,7 @@ class Collect extends Base {
     private function syncImages($pic_status, $pic_url, $flag = 'vod')
     {
         $img_url_downloaded = $pic_url;
+        $des = '';
         if ($pic_status == 1) {
             $config = (array)config('maccms.upload');
             $img_url_downloaded = model('Image')->down_load($pic_url, $config, $flag);
@@ -410,6 +411,29 @@ class Collect extends Base {
             }
         }
         return ['pic' => $img_url_downloaded, 'msg' => $des];
+    }
+
+    // 校对后演职员译名可能改变。只放宽 f/g，其它已选的查重条件继续生效。
+    private function findVodByDouban($where, $vod)
+    {
+        unset($where['vod_actor'], $where['vod_director']);
+        $where['vod_douban_id'] = $vod['vod_douban_id'];
+        $where['type_id'] = $vod['type_id'];
+        $rows = model('Vod')->where($where)->limit(2)->select();
+        if (count($rows) !== 1 || $rows[0]['vod_name'] !== $where['vod_name']) {
+            return null;
+        }
+        $match = $rows[0];
+        if (preg_match('/^[1-9]\d{3}$/D', $match['vod_year']) && preg_match('/^[1-9]\d{3}$/D', $vod['vod_year'])
+            && abs($match['vod_year'] - $vod['vod_year']) > 1) {
+            return null;
+        }
+        foreach (['vod_version', 'vod_lang'] as $field) {
+            if (!empty($match[$field]) && !empty($vod[$field]) && $match[$field] !== $vod[$field]) {
+                return null;
+            }
+        }
+        return $match;
     }
 
     public function vod_data($param,$data,$show=1)
@@ -486,23 +510,21 @@ class Collect extends Base {
                     $v['vod_status'] = intval($v['vod_status']);
                 }
                 $v['vod_year'] = intval($v['vod_year']);
-                $v['vod_level'] = intval($v['vod_level']);
-                $v['vod_hits'] = intval($v['vod_hits']);
-                $v['vod_hits_day'] = intval($v['vod_hits_day']);
-                $v['vod_hits_week'] = intval($v['vod_hits_week']);
-                $v['vod_hits_month'] = intval($v['vod_hits_month']);
                 $v['vod_stint_play'] = intval($v['vod_stint_play']);
                 $v['vod_stint_down'] = intval($v['vod_stint_down']);
 
                 $v['vod_total'] = intval($v['vod_total']);
                 $v['vod_serial'] = intval($v['vod_serial']);
                 $v['vod_isend'] = intval($v['vod_isend']);
-                $v['vod_up'] = intval($v['vod_up']);
-                $v['vod_down'] = intval($v['vod_down']);
-
-                $v['vod_score'] = floatval($v['vod_score']);
-                $v['vod_score_all'] = intval($v['vod_score_all']);
-                $v['vod_score_num'] = intval($v['vod_score_num']);
+                // 不信任外站统计和评分，也不执行旧站配置中的随机数开关。
+                foreach (['vod_level', 'vod_hits', 'vod_hits_day', 'vod_hits_week', 'vod_hits_month',
+                          'vod_time_hits', 'vod_up', 'vod_down', 'vod_score', 'vod_score_all',
+                          'vod_score_num', 'vod_douban_score'] as $field) {
+                    $v[$field] = 0;
+                }
+                $doubanId = isset($v['vod_douban_id']) ? trim($v['vod_douban_id']) : '';
+                $v['vod_douban_id'] = preg_match('/^[1-9]\d{4,9}$/D', $doubanId) && $doubanId <= 4294967295
+                    ? (int)$doubanId : 0;
 
                 $v['vod_class'] = mac_txt_merge($v['vod_class'],$v['type_name']);
 
@@ -523,23 +545,6 @@ class Collect extends Base {
                 }
                 if(empty($v['vod_isend']) && !empty($v['vod_serial'])){
                     $v['vod_isend'] = 0;
-                }
-                if($config['hits_start']>0 && $config['hits_end']>0) {
-                    $v['vod_hits'] = rand($config['hits_start'], $config['hits_end']);
-                    $v['vod_hits_day'] = rand($config['hits_start'], $config['hits_end']);
-                    $v['vod_hits_week'] = rand($config['hits_start'], $config['hits_end']);
-                    $v['vod_hits_month'] = rand($config['hits_start'], $config['hits_end']);
-                }
-
-                if($config['updown_start']>0 && $config['updown_end']){
-                    $v['vod_up'] = rand($config['updown_start'], $config['updown_end']);
-                    $v['vod_down'] = rand($config['updown_start'], $config['updown_end']);
-                }
-
-                if($config['score']==1) {
-                    $v['vod_score_num'] = rand(1, 1000);
-                    $v['vod_score_all'] = $v['vod_score_num'] * rand(1, 10);
-                    $v['vod_score'] = round($v['vod_score_all'] / $v['vod_score_num'], 1);
                 }
 
                 if ($config['psename'] == 1) {
@@ -567,6 +572,10 @@ class Collect extends Base {
 
                 $where = [];
                 $where['vod_name'] = mac_filter_xss($v['vod_name']);
+                if ($v['vod_douban_id']) {
+                    // 有不同豆瓣 ID 的同名作品不能共用播放源。
+                    $where['vod_douban_id'] = ['in', [0, $v['vod_douban_id']]];
+                }
                 $blend=false;
                 if (strpos($config['inrule'], 'b')!==false) {
                     $where['type_id'] = $v['type_id'];
@@ -711,6 +720,9 @@ class Collect extends Base {
                         ->find();
                 }
 
+                if (!$info && $v['vod_douban_id'] && strpbrk($config['inrule'], 'fg') !== false) {
+                    $info = $this->findVodByDouban($where, $v);
+                }
                 if (!$info) {
                     // 新增
                     if ($param['opt'] == 2) {
@@ -909,28 +921,11 @@ class Collect extends Base {
                         if (strpos(',' . $config['uprule'], 'd')!==false && !empty($v['vod_remarks']) && $v['vod_remarks']!=$info['vod_remarks']) {
                             $update['vod_remarks'] = $v['vod_remarks'];
                         }
-                        if (strpos(',' . $config['uprule'], 'e')!==false && !empty($v['vod_director']) && $v['vod_director']!=$info['vod_director']) {
-                            $update['vod_director'] = $v['vod_director'];
-                        }
-                        if (strpos(',' . $config['uprule'], 'f')!==false && !empty($v['vod_actor']) && $v['vod_actor']!=$info['vod_actor']) {
-                            $update['vod_actor'] = $v['vod_actor'];
-                        }
-                        if (strpos(',' . $config['uprule'], 'g')!==false && !empty($v['vod_year']) && $v['vod_year']!=$info['vod_year']) {
-                            $update['vod_year'] = $v['vod_year'];
-                        }
-                        if (strpos(',' . $config['uprule'], 'h')!==false && !empty($v['vod_area']) && $v['vod_area']!=$info['vod_area']) {
-                            $update['vod_area'] = $v['vod_area'];
-                        }
-                        if (strpos(',' . $config['uprule'], 'i')!==false && !empty($v['vod_lang']) && $v['vod_lang']!=$info['vod_lang']) {
-                            $update['vod_lang'] = $v['vod_lang'];
-                        }
+                        // 旧配置中的 e/f/g/h/i/k/r 已停用。二次采集不可覆盖导演、主演、年份、地区、语言和简介。
                         if (strpos(',' . $config['uprule'], 'j')!==false && (substr($info["vod_pic"], 0, 4) == "http" || empty($info['vod_pic']) ) && $v['vod_pic']!=$info['vod_pic'] ) {
                             $tmp = $this->syncImages($config_sync_pic, $v['vod_pic'],'vod');
                             $update['vod_pic'] = (string)$tmp['pic'];
                             $msg =$tmp['msg'];
-                        }
-                        if (strpos(',' . $config['uprule'], 'k')!==false && !empty($v['vod_content']) && $v['vod_content']!=$info['vod_content']) {
-                            $update['vod_content'] = $v['vod_content'];
                         }
                         if (strpos(',' . $config['uprule'], 'l')!==false && !empty($v['vod_tag']) && $v['vod_tag']!=$info['vod_tag']) {
                             $update['vod_tag'] = $v['vod_tag'];
@@ -949,9 +944,6 @@ class Collect extends Base {
                         }
                         if (strpos(',' . $config['uprule'], 'q')!==false && !empty($v['vod_state']) && $v['vod_state']!=$info['vod_state']) {
                             $update['vod_state'] = $v['vod_state'];
-                        }
-                        if (strpos(',' . $config['uprule'], 'r')!==false && !empty($v['vod_blurb']) && $v['vod_blurb']!=$info['vod_blurb']) {
-                            $update['vod_blurb'] = $v['vod_blurb'];
                         }
                         if (strpos(',' . $config['uprule'], 's')!==false && !empty($v['vod_tv']) && $v['vod_tv']!=$info['vod_tv']) {
                             $update['vod_tv'] = $v['vod_tv'];

@@ -2760,6 +2760,9 @@ function mac_label_vod_detail($param)
     }
     $where['vod_status'] = ['eq',1];
     $res = model('Vod')->infoData($where,'*',1);
+    if (!empty($res['info'])) {
+        $res['info'] = \app\common\model\Vod::withPublicScores([$res['info']])[0];
+    }
 
     $GLOBALS['type_id'] = $res['info']['type_id'];
     $GLOBALS['type_pid'] = $res['info']['type']['type_pid'];

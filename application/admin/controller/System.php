@@ -575,6 +575,9 @@ class System extends Base
             unset($config['__token__']);
 
             $config_new['collect'] = $config['collect'];
+            foreach (['hits_start', 'hits_end', 'updown_start', 'updown_end', 'score'] as $key) {
+                $config_new['collect']['vod'][$key] = '0';
+            }
             if (empty($config_new['collect']['vod']['inrule'])) {
                 $config_new['collect']['vod']['inrule'] = ['a'];
             }
@@ -613,7 +616,8 @@ class System extends Base
             }
 
             $config_new['collect']['vod']['inrule'] = ',' . join(',', $config_new['collect']['vod']['inrule']);
-            $config_new['collect']['vod']['uprule'] = ',' . join(',', $config_new['collect']['vod']['uprule']);
+            $vodRules = array_intersect((array)$config_new['collect']['vod']['uprule'], str_split('abcdjlmnopqstuvw'));
+            $config_new['collect']['vod']['uprule'] = ',' . join(',', $vodRules);
             $config_new['collect']['art']['inrule'] = ',' . join(',', $config_new['collect']['art']['inrule']);
             $config_new['collect']['art']['uprule'] = ',' . join(',', $config_new['collect']['art']['uprule']);
             $config_new['collect']['actor']['inrule'] = ',' . join(',', $config_new['collect']['actor']['inrule']);

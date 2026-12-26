@@ -30,33 +30,8 @@
                 </div>
 
                 <div class="layui-form-item">
-                    <label class="layui-form-label">{:lang('admin/system/configcollect/hits_rnd')}：</label>
-                    <div class="layui-input-inline">
-                        <input type="text" name="collect[vod][hits_start]" placeholder="{:lang('min_val')}" value="{$config['collect']['vod']['hits_start']}" class="layui-input">
-                    </div>
-                    <div class="layui-input-inline">
-                        <input type="text" name="collect[vod][hits_end]" placeholder="{:lang('max_val')}" value="{$config['collect']['vod']['hits_end']}" class="layui-input">
-                    </div>
+                    <div class="layui-input-block layui-form-mid layui-word-aux">{:lang('admin/system/configcollect/vod_protect')}</div>
                 </div>
-
-                <div class="layui-form-item">
-                    <label class="layui-form-label">{:lang('admin/system/configcollect/updown_rnd')}：</label>
-                    <div class="layui-input-inline">
-                        <input type="text" name="collect[vod][updown_start]" placeholder="{:lang('min_val')}" value="{$config['collect']['vod']['updown_start']}" class="layui-input">
-                    </div>
-                    <div class="layui-input-inline">
-                        <input type="text" name="collect[vod][updown_end]" placeholder="{:lang('max_val')}" value="{$config['collect']['vod']['updown_end']}" class="layui-input">
-                    </div>
-                </div>
-
-                <div class="layui-form-item">
-                    <label class="layui-form-label">{:lang('admin/system/configcollect/score_rnd')}：</label>
-                    <div class="layui-input-inline">
-                        <input type="radio" name="collect[vod][score]" value="0" title="{:lang('close')}" {if condition="$config['collect']['vod']['score'] neq 1"}checked {/if}>
-                        <input type="radio" name="collect[vod][score]" value="1" title="{:lang('open')}" {if condition="$config['collect']['vod']['score'] eq 1"}checked {/if}>
-                    </div>
-                </div>
-
 
                 <div class="layui-form-item">
                     <label class="layui-form-label">{:lang('admin/system/configcollect/sync_pic')}：</label>
@@ -157,20 +132,13 @@
                         <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="b" title="{:lang('downurl')}" {if condition="strpos($config['collect']['vod']['uprule'],'b') !==false"}checked {/if}>
                         <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="c" title="{:lang('serial')}" {if condition="strpos($config['collect']['vod']['uprule'],'c') !==false"}checked {/if}>
                         <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="d" title="{:lang('remarks')}" {if condition="strpos($config['collect']['vod']['uprule'],'d') !==false"}checked {/if}>
-                        <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="e" title="{:lang('director')}" {if condition="strpos($config['collect']['vod']['uprule'],'e') !==false"}checked {/if}>
-                        <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="f" title="{:lang('actor')}" {if condition="strpos($config['collect']['vod']['uprule'],'f') !==false"}checked {/if}>
-                        <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="g" title="{:lang('years')}" {if condition="strpos($config['collect']['vod']['uprule'],'g') !==false"}checked {/if}>
-                        <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="h" title="{:lang('area')}" {if condition="strpos($config['collect']['vod']['uprule'],'h') !==false"}checked {/if}>
-                        <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="i" title="{:lang('lang')}" {if condition="strpos($config['collect']['vod']['uprule'],'i') !==false"}checked {/if}>
                         <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="j" title="{:lang('pic')}" {if condition="strpos($config['collect']['vod']['uprule'],'j') !==false"}checked {/if}>
-                        <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="k" title="{:lang('content')}" {if condition="strpos($config['collect']['vod']['uprule'],'k') !==false"}checked {/if}>
                         <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="l" title="TAG" {if condition="strpos($config['collect']['vod']['uprule'],'l') !==false"}checked {/if}>
                         <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="m" title="{:lang('sub')}" {if condition="strpos($config['collect']['vod']['uprule'],'m') !==false"}checked {/if}>
                         <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="n" title="{:lang('class')}" {if condition="strpos($config['collect']['vod']['uprule'],'n') !==false"}checked {/if}>
                         <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="o" title="{:lang('writer')}" {if condition="strpos($config['collect']['vod']['uprule'],'o') !==false"}checked {/if}>
                         <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="p" title="{:lang('version')}" {if condition="strpos($config['collect']['vod']['uprule'],'p') !==false"}checked {/if}>
                         <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="q" title="{:lang('state')}" {if condition="strpos($config['collect']['vod']['uprule'],'q') !==false"}checked {/if}>
-                        <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="r" title="{:lang('blurb')}" {if condition="strpos($config['collect']['vod']['uprule'],'r') !==false"}checked {/if}>
                         <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="s" title="{:lang('tv')}" {if condition="strpos($config['collect']['vod']['uprule'],'s') !==false"}checked {/if}>
                         <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="t" title="{:lang('weekday')}" {if condition="strpos($config['collect']['vod']['uprule'],'t') !==false"}checked {/if}>
                         <input type="checkbox" lay-skin="primary" name="collect[vod][uprule][]" value="u" title="{:lang('total')}" {if condition="strpos($config['collect']['vod']['uprule'],'u') !==false"}checked {/if}>

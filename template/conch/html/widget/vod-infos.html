@@ -1,7 +1,7 @@
 <div class="hl-vod-infos clearfix">
     <div class="hl-infos-head clearfix">
         <a class="hl-infos-more hl-full-op hl-text-muted" href="javascript:void(0);"><em class="hl-hidden-xs">简介</em><i class="iconfont hl-icon-jiantouyou"></i></a>
-        <h2><span class="hl-infos-title">{$obj.vod_name}{if !in_array($obj.type_id, explode(',',$id1))&&$maccms.aid==15}<em class="hl-text-muted">&nbsp;{$obj['vod_play_list'][$param['sid']]['urls'][$param['nid']]['name']}</em>{/if}</span>{if !in_array($obj.type_id, explode(',',$id1))}<span class="{if$obj.vod_score gt 0}hl-score-nums hl-text-conch{else} hl-score-no hl-text-muted{/if} hl-alert-items hl-half-items">{if$obj.vod_score gt 0}{$obj.vod_score}{else}<i class="iconfont hl-icon-xingxing"></i>{/if}<div class="hl-score-box hl-alert-box hl-bg-site hl-fadeIn-sm hl-half-alert hl-half-y100 clearfix">{include file="widget/scores"}</div></span>{/if}</h2>
+        <h2><span class="hl-infos-title">{$obj.vod_name}{if !in_array($obj.type_id, explode(',',$id1))&&$maccms.aid==15}<em class="hl-text-muted">&nbsp;{$obj['vod_play_list'][$param['sid']]['urls'][$param['nid']]['name']}</em>{/if}</span>{if !in_array($obj.type_id, explode(',',$id1))}<span class="{if$obj.display_score gt 0}hl-score-nums hl-text-conch{else} hl-score-no hl-text-muted{/if} hl-alert-items hl-half-items">{if$obj.display_score gt 0}{$obj.display_score}{else}<i class="iconfont hl-icon-xingxing"></i>{/if}<div class="hl-score-box hl-alert-box hl-bg-site hl-fadeIn-sm hl-half-alert hl-half-y100 clearfix">{include file="widget/scores"}</div></span>{/if}</h2>
     </div>
     <div class="hl-infos-content clearfix">
         <div class="hl-tag-item clearfix">

@@ -18,6 +18,107 @@ class Vod extends Base {
     protected $insert     = [];
     protected $update     = [];
 
+    // 上线时可以先更新模板，再由 CLI 创建信号表。每次请求只探测一次。
+    public static function hasSignals()
+    {
+        static $available = null;
+        if ($available === null) {
+            try {
+                Db::name('VodSignal')->field('signal_vod_id,tmdb_score,rank_week,rank_popular')
+                    ->where('1=0')->select();
+                $available = true;
+            } catch (\Exception $e) {
+                $available = false;
+            }
+        }
+        return $available;
+    }
+
+    // 海螺页面和 AJAX 共用相同口径。旧 vod_score 和投票统计都可能是随机数。
+    public static function withPublicScores(array $rows)
+    {
+        $ids = [];
+        foreach ($rows as &$row) {
+            $score = (float)$row['vod_douban_score'];
+            if ($score <= 0 || $score > 10) {
+                $row['vod_douban_score'] = 0;
+                if (!array_key_exists('tmdb_score', $row)) {
+                    $ids[] = (int)$row['vod_id'];
+                }
+            }
+        }
+        unset($row);
+        $tmdb = [];
+        if ($ids && self::hasSignals()) {
+            $tmdb = Db::name('VodSignal')->where('signal_vod_id', 'in', $ids)
+                ->column('tmdb_score', 'signal_vod_id');
+        }
+        foreach ($rows as &$row) {
+            $score = (float)$row['vod_douban_score'];
+            $source = '豆瓣';
+            if (!$score) {
+                $score = (float)($row['tmdb_score'] ?? $tmdb[$row['vod_id']] ?? 0);
+                $score = $score > 0 && $score <= 10 ? $score : 0;
+                $source = $score ? 'TMDB' : '';
+            }
+            $row['display_score'] = $score ? number_format($score, 1, '.', '') : 0;
+            $row['score_source'] = $source;
+        }
+        unset($row);
+        return $rows;
+    }
+
+    private static function hasHeat($field)
+    {
+        static $active = [];
+        if (!isset($active[$field])) {
+            $active[$field] = self::hasSignals() && Db::name('VodSignal')->where($field, '>', 0)->value($field) > 0;
+        }
+        return $active[$field];
+    }
+
+    private static function publicOrder(&$where, $by, $direction, $rank, $paged)
+    {
+        $sort = $direction === 'asc' ? 'ASC' : 'DESC';
+        if ($by === 'score') {
+            // 排序在分页之前完成。升序和降序都把暂无评分的影片留到最后。
+            $score = 'CASE WHEN vod_douban_score > 0 AND vod_douban_score <= 10 THEN vod_douban_score';
+            if (self::hasSignals()) {
+                $where['_joinSignals'] = true;
+                $score .= ' WHEN tmdb_score > 0 AND tmdb_score <= 10 THEN tmdb_score';
+            }
+            $fallback = $sort === 'ASC' ? 11 : 0;
+            return Db::raw("$score ELSE $fallback END $sort, vod_id DESC");
+        }
+
+        // 总榜保留站内累计。最热筛选和分页使用外部热度优先，未上榜的影片仍然可见。
+        $first = '';
+        if (($by === 'hits' && !$rank) || $by === 'hits_week') {
+            $signal = $by === 'hits' ? 'rank_popular' : 'rank_week';
+            if (self::hasHeat($signal)) {
+                $where['_joinSignals'] = true;
+                if ($by === 'hits_week' && ($rank || !$paged)) {
+                    $where['rank_week'] = ['gt', 0];
+                    return "rank_week $sort, vod_id ASC";
+                }
+                $first = "CASE WHEN $signal > 0 THEN 0 ELSE 1 END, COALESCE($signal, 0) $sort, ";
+            }
+        }
+        $local = 'vod_' . $by;
+        if ($by === 'hits_week' || $by === 'hits_month') {
+            // CMS 在下一次访问时才重置计数，周日零点为一周的起点。
+            $start = $by === 'hits_week' ? strtotime('-' . date('w') . ' days', strtotime('today'))
+                : strtotime(date('Y-m-01'));
+            $valid = "vod_time_hits BETWEEN $start AND UNIX_TIMESTAMP() AND $local > 0 AND $local <= vod_hits";
+            if ($rank || !$paged) {
+                $where['_string'] = empty($where['_string']) ? $valid : '(' . $where['_string'] . ') AND ' . $valid;
+                return "$local $sort";
+            }
+            return Db::raw($first . "CASE WHEN $valid THEN $local ELSE 0 END $sort, vod_id DESC");
+        }
+        return $first ? Db::raw($first . "$local $sort, vod_id DESC") : "$local $sort";
+    }
+
     private function listQuery($query, $where, $bind)
     {
         if (isset($bind['actor_pattern'])) {
@@ -32,6 +133,11 @@ class Vod extends Base {
             ) matched_vod')->bind($bind);
             $bind = null;
         }
+        if (!empty($where['_joinSignals'])) {
+            // 仅排序需要时关联。信号表按影片主键唯一，分页计数和演员精确查询共用此条件。
+            $query->join('__VOD_SIGNAL__', 'signal_vod_id=vod_id', 'LEFT');
+            unset($where['_joinSignals']);
+        }
         $whereSql = '';
         if (is_array($where) && isset($where['_string'])) {
             $whereSql = $where['_string'];
@@ -42,6 +148,10 @@ class Vod extends Base {
 
     public function countData($where, $bind = null)
     {
+        // 排序本身不影响总条数，分页统计无需关联信号表。
+        if (isset($where['_joinSignals']) && !isset($where['rank_week'])) {
+            unset($where['_joinSignals']);
+        }
         return $this->listQuery($this->db(true, false), $where, $bind)->count();
     }
 
@@ -570,7 +680,8 @@ class Vod extends Base {
         if(!in_array($order, ['asc', 'desc'])) {
             $order = 'desc';
         }
-        $order= 'vod_'.$by .' ' . $order;
+        $rank = isset($lp['fields']) && $lp['fields'] === 'rank' && in_array($by, ['hits', 'hits_month', 'hits_week'], true);
+        $order = $use_rand ? 'vod_hits_week desc' : self::publicOrder($where, $by, $order, $rank, $paging === 'yes');
         $where_cache = $where;
         if ($bind) {
             $where_cache['bindings'] = $bind;
@@ -582,20 +693,24 @@ class Vod extends Base {
 
         // 榜单只取列表和链接所需的字段，避免读出整段剧情、播放和下载地址。
         $field = '*';
-        if (isset($lp['fields']) && $lp['fields'] === 'rank' && in_array($by, ['hits', 'hits_month', 'hits_week'], true)) {
-            $field = 'vod_id,vod_en,vod_time,type_id,type_id_1,vod_name,vod_pic,vod_sub,vod_actor,vod_score,'
+        if ($rank) {
+            $field = 'vod_id,vod_en,vod_time,type_id,type_id_1,vod_name,vod_pic,vod_sub,vod_actor,vod_douban_score,'
                 . 'vod_serial,vod_total,vod_remarks,vod_year,vod_area,vod_class,vod_blurb,vod_' . $by;
+            if (!empty($where['_joinSignals'])) {
+                $field .= ',rank_week,tmdb_score';
+            }
             // 同一排序和条数的普通列表仍需完整记录，不能共享结果缓存。
             $where_cache['fields'] = $field;
         }
 
-        $cach_name = $GLOBALS['config']['app']['cache_flag']. '_' .md5('vod_listcache_'.http_build_query($where_cache).'_'.$order.'_'.$page.'_'.$num.'_'.$start.'_'.$pageurl);
+        $cach_name = $GLOBALS['config']['app']['cache_flag']. '_' .md5('vod_listcache_scores_'.http_build_query($where_cache).'_'.$order.'_'.$page.'_'.$num.'_'.$start.'_'.$pageurl);
         $res = Cache::get($cach_name);
         if(empty($cachetime)){
             $cachetime = $GLOBALS['config']['app']['cache_time'];
         }
         if($GLOBALS['config']['app']['cache_core']==0 || empty($res)) {
             $res = $this->listData($where, $order, $page, $num, $start,$field,1, $totalshow, $bind);
+            $res['list'] = self::withPublicScores($res['list']);
             if($GLOBALS['config']['app']['cache_core']==1) {
                 Cache::set($cach_name, $res, $cachetime);
             }

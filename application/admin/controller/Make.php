@@ -732,6 +732,7 @@ class Make extends Base
         }
         else{
             $res = model('Vod')->listData($where, $order, $start, $GLOBALS['config']['app']['makesize']);
+            $res['list'] = \app\common\model\Vod::withPublicScores($res['list']);
         }
 
 

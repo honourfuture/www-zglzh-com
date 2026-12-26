@@ -21,8 +21,8 @@ class All extends Controller
 
     private function pageCacheKey($tpl)
     {
-        // The common header and footer changed across all Conch pages.
-        $tpl .= '_20261226';
+        // 隔离已缓存的旧评分和榜单页面。
+        $tpl .= '_20261226_scores';
         return $_SERVER['HTTP_HOST'] . '_' . MAC_MOB . '_' . $GLOBALS['config']['app']['cache_flag']
             . '_' . $tpl . '_' . http_build_query(mac_param_url());
     }
@@ -334,6 +334,9 @@ class All extends Controller
                 $this->page_error($res['msg']);;
             }
             $info = $res['info'];
+        }
+        if (!empty($info['vod_list'])) {
+            $info['vod_list'] = \app\common\model\Vod::withPublicScores($info['vod_list']);
         }
         $this->assign('obj',$info);
 

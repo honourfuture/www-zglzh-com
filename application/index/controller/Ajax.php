@@ -52,11 +52,15 @@ class Ajax extends Base
         $field='*';
         $res = model($pre)->listData($where,$order,$page,$limit,0,$field);
         if($res['code']==1) {
+            if ($pre === 'vod') {
+                $res['list'] = \app\common\model\Vod::withPublicScores($res['list']);
+            }
             foreach ($res['list'] as $k => &$v) {
                 unset($v[$pre.'_time_hits'],$v[$pre.'_time_make']);
                 $v[$pre.'_time'] = date('Y-m-d H:i:s',$v[$pre.'_time']);
                 $v[$pre.'_time_add'] = date('Y-m-d H:i:s',$v[$pre.'_time_add']);
                 if($mid=='1'){
+                    $v['vod_score'] = $v['display_score'];
                     unset($v['vod_play_from'],$v['vod_play_server'],$v['vod_play_note'],$v['vod_play_url']);
                     unset($v['vod_down_from'],$v['vod_down_server'],$v['vod_down_note'],$v['vod_down_url']);
 
@@ -358,6 +362,9 @@ class Ajax extends Base
         $where = [];
         $where[$pre.'_id'] = $id;
         $field = $pre.'_score,'.$pre.'_score_num,'.$pre.'_score_all';
+        if ($pre === 'vod') {
+            $field = 'vod_id,vod_douban_score,vod_score_num,vod_score_all';
+        }
         $model = model($pre);
 
         $res = $model->infoData($where,$field);
@@ -367,6 +374,10 @@ class Ajax extends Base
         $info = $res['info'];
 
         if ($info) {
+            if ($pre === 'vod') {
+                $info = \app\common\model\Vod::withPublicScores([$info])[0];
+                $info['vod_score'] = $info['display_score'];
+            }
             if($score){
                 $cookie = $pre.'-score-'.$id;
                 if(!empty(cookie($cookie))){
@@ -375,10 +386,13 @@ class Ajax extends Base
                 $update=[];
                 $update[$pre.'_score_num'] = $info[$pre.'_score_num']+1;
                 $update[$pre.'_score_all'] = $info[$pre.'_score_all']+$score;
-                $update[$pre.'_score'] = number_format( $update[$pre.'_score_all'] / $update[$pre.'_score_num'] ,1,'.','');
+                // 影片的站内投票单独累计，不能回写已校对的外部评分。
+                if ($pre !== 'vod') {
+                    $update[$pre.'_score'] = number_format( $update[$pre.'_score_all'] / $update[$pre.'_score_num'] ,1,'.','');
+                }
                 $model->where($where)->update($update);
 
-                $data['score'] = $update[$pre.'_score'];
+                $data['score'] = $pre === 'vod' ? $info['vod_score'] : $update[$pre.'_score'];
                 $data['score_num'] = $update[$pre.'_score_num'];
                 $data['score_all'] = $update[$pre.'_score_all'];
 

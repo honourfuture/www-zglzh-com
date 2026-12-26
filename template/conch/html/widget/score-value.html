@@ -1,0 +1,19 @@
+<div class="hl-score-nums hl-text-subs">
+    {if$obj.display_score!=0}<span>{$obj.display_score}</span>{else}<span class="wu"><i class="iconfont hl-icon-nanguo"></i></span>{/if}
+</div>
+<div class="hl-score-title">
+    <span class="hl-text-site">{if $obj.display_score gt 0}{$obj.score_source}评分{else}影片评分{/if}</span>
+    <div class="rating-sm" data-mid="{$maccms.mid}" data-id="{$obj.vod_id}" data-score="{$obj.display_score/2|ceil}">
+        {if$obj.display_score!=0}
+        <ul class="rating-s">
+            <li class="one  {if condition="$obj.display_score gt 0"}current active-m{/if}{if condition="$obj.display_score gt 1"} active{/if}" title="很差" val="1">很差</li>
+            <li class="two  {if condition="$obj.display_score gt 2"}current active-m{/if}{if condition="$obj.display_score gt 3"} active{/if}" title="较差" val="2">较差</li>
+            <li class="three {if condition="$obj.display_score gt 4"}current active-m{/if}{if condition="$obj.display_score gt 5"} active{/if}" title="还行" val="3">还行</li>
+            <li class="four {if condition="$obj.display_score gt 6"}active-m{/if}{if condition="$obj.display_score gt 7"} active{/if}" title="推荐" val="4">推荐</li>
+            <li class="five {if condition="$obj.display_score gt 8"}active-m{/if}{if condition="$obj.display_score gt 9"} active{/if}" title="力荐" val="5">力荐</li>
+        </ul>
+        {else}
+        <div class="list-tips hl-text-muted">暂无评分</div>
+        {/if}
+    </div>
+</div>

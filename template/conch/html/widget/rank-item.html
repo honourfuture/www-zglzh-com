@@ -22,7 +22,7 @@ $rankSubtitle = str_replace(',', '/', mac_format_text($rankSubtitle, true));
             <div class="hl-item-sub hl-text-muted hl-lc-1">{$rankSubtitle|mb_substr=0,64,'UTF-8'|mac_default='未知'}</div>
             <div class="hl-item-remarks">
             {if in_array($vo.type_id, $rankScoreTypes)||in_array($vo.type_id_1, $rankScoreTypes)}
-            {if $vo.vod_score gt 0}<span class="hl-text-conch score">{$vo.vod_score}</span>{/if}
+            {if $vo.display_score gt 0}<span class="hl-text-conch score" title="{$vo.score_source}评分">{$vo.display_score}</span>{/if}
             {/if}
             {if condition="$vo.vod_serial gt 0"}{if condition="$vo.vod_serial eq $vo.vod_total"}全{$vo.vod_total}集{else/}更新至{$vo.vod_serial}集{/if}{elseif condition="$vo.vod_remarks neq ''"}{$vo.vod_remarks}{else/}已完结{/if}</div>
             {/if}
@@ -45,8 +45,13 @@ $rankSubtitle = str_replace(',', '/', mac_format_text($rankSubtitle, true));
     </div>
     <div class="hl-item-div hl-item-div5 hl-col-xs-25w hl-col-sm-15w hl-col-md-10w">
         <div class="hl-item-hits">
+            {if $rankBy == 'hits_week' && !empty($vo.rank_week)}
+            <span class="hl-part-nums hl-num-{$key}">{$vo.rank_week}</span>
+            <span class="hl-text-muted">外部热度</span>
+            {else}
             <span class="hl-part-nums hl-num-{$key}">{$vo['vod_'.$rankBy]}</span>
-            <span class="hl-text-muted">人气指数</span>
+            <span class="hl-text-muted">{if $rankBy == 'hits_week'}本周访问{elseif $rankBy == 'hits_month'}本月访问{else}站内累计{/if}</span>
+            {/if}
         </div>
     </div>
 </div>

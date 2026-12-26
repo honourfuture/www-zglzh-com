@@ -25,7 +25,7 @@
     <div class="hl-item-title hl-text-site hl-lc-1"><a {if in_array($vo.type_id, explode(',',$id1))||$conch['theme']['vod']['url']==1}href="{:mac_url_vod_play($vo,['sid'=>$vo.sid,'nid'=>1])}"{else/}href="{:mac_url_vod_detail($vo)}"{/if} title="{$vo.vod_name}">{$vo.vod_name}</a></div>
     <div class="hl-item-sub hl-text-muted hl-lc-1">
         {if in_array($vo.type_id, explode(',',$score))||in_array($vo.type_id_1, explode(',',$score))}
-        {if $vo.vod_score gt 0}<span class="hl-text-conch score">{$vo.vod_score}</span>{/if}
+        {if $vo.display_score gt 0}<span class="hl-text-conch score" title="{$vo.score_source}评分">{$vo.display_score}</span>{/if}
         {/if}
         {$vo.vod_sub|mac_default=$vo.vod_actor|mac_url_create='actor','vod','search','/'|mac_filter_html|mac_default='未知'}
     </div>

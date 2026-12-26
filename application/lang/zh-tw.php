@@ -1006,6 +1006,7 @@ https://www.baidu.com/123.jpg
     'admin/system/configcollect/status'=>'數據狀態',
     'admin/system/configcollect/words'=>'采集詞庫設置',
     'admin/system/configcollect/hits_rnd'=>'隨機點擊量',
+    'admin/system/configcollect/vod_protect'=>'影片採集不產生或匯入點擊量、頂踩、評分和推薦等級。二次更新保留已有的評分、導演、主演、年份、地區、語言和簡介。',
     'admin/system/configcollect/updown_rnd'=>'隨機頂踩',
     'admin/system/configcollect/score_rnd'=>'隨機評分數',
     'admin/system/configcollect/sync_pic'=>'自動同步圖片',

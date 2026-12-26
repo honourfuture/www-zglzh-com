@@ -18,6 +18,9 @@ $rankFilterUrl = $GLOBALS['config']['view']['label'] == 2 ? MAC_PATH . 'index.ph
 $canonicalUrl = $rankTypeId ? mac_canonical_url($rankFilterUrl) . '?tid=' . $rankTypeId : mac_canonical_url($rankUrl);
 $rankShortTypes = explode(',', $conch['theme']['svideo']['id']);
 $rankScoreTypes = explode(',', $conch['theme']['cover']['score']);
+$rankRows = model('Vod')->listCacheData([
+    'num' => $rankLimit, 'type' => $rankTypeId, 'by' => $rankBy, 'order' => 'desc', 'fields' => 'rank'
+])['list'];
 {/php}
 <title>{if $rankTypeId}{$rankNames[$rankTypeId]}{/if}{$rankTitle}{$rankPeriod} - {$maccms.site_name}</title>
 <meta name="keywords" content="电影排行榜,电视剧排行榜,综艺排行榜,动漫排行榜,热播影视排行榜" />
@@ -57,13 +60,19 @@ $rankScoreTypes = explode(',', $conch['theme']['cover']['score']);
                             {/foreach}
                         </div>
                     </div>
+                    {if $rankBy == 'hits_week' && !empty($rankRows[0]['rank_week'])}
+                    <p class="hl-text-muted">周榜按 TMDB 等外部榜单的名次加权，华语影片权重更高。热度指数与本站访问次数分开统计。</p>
+                    {/if}
                     <div class="hl-list-wrap">
                         <ul class="hl-rank-list clearfix">
-                        {maccms:vod num="'.$rankLimit.'" type="'.$rankTypeId.'" order="desc" by="'.$rankBy.'" fields="rank"}
+                        {volist name="rankRows" id="vo" key="key"}
                             <li class="hl-list-item hl-col-xs-12">
                             {include file="widget/rank-item"}
                             </li>
-                        {/maccms:vod}
+                        {/volist}
+                        {empty name="rankRows"}
+                            <li class="hl-rank-empty hl-text-muted hl-text-center">暂无符合条件的影片</li>
+                        {/empty}
                         </ul>
                     </div>
                 </div>

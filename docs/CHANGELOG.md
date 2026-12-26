@@ -1,5 +1,106 @@
 # 修改记录
 
+## 2026-12-26 · 影片元数据校对、可信评分与外部热榜
+
+### 上线影响
+
+- 本次提交代码和本地验证结果。124,225 条是站方提供的线上基线。本次未连接生产库，未执行线上清洗、静态化或宝塔计划任务。
+- 视频定时任务、后台采集和接收共用 `Collect::vod_data`。原配置为随机点击与顶踩 1–1000、随机评分开启，随机评分代码实际产生 1–10 的整数，仅凭这段代码不能解释全部小数异常。新片忽略采集端的点击、时间、顶踩、评分、投票统计和推荐位，保留格式合法的豆瓣 ID 作线索。旧开关即使仍为 1 也不会执行。二次采集停用 `uprule` 的 e/f/g/h/i/k/r，保留导演、主演、年份、地区、语言、正文、短简介和评分。播放、集数等仍按原采集配置更新。默认按片名及主演或导演查重，校对导致译名变化时只允许同名、同分类、相同豆瓣 ID 且版本、年份、语言不冲突的唯一记录回退匹配。
+- 部署脚本保护站点的 `application/extra/maccms.php`，本次未改该文件。部署后后台保存一次“采集参数”会将视频随机开关及范围写为 0，移除已停用的更新项。不要使用单片编辑页和批量管理中的手动随机生成功能。文章、演员等模块的采集未变。
+- 海螺列表、详情、播放、排行、专题、静态生成及评分接口优先采用有效的 `vod_douban_score`，其次采用本工具核验的 TMDB 分。没有可信分时卡片隐藏分数，详情显示“暂无评分”。旧 `vod_score`、投票人数和总分不作为公开评分依据。站内投票只累计票数和总分。原有豆瓣分仍是站方已有数据，未逐条经过在线复核。
+- 上线前备份数据库、站点配置和静态页。沿用下文宝塔部署流程，继续禁止 HTTP 访问 `scripts/`、`docs/` 和私有配置。先清理模板编译缓存，重新生成首页、WAP、详情/播放页、专题及静态榜单，刷新反代和 CDN。同步或回滚后也要重建受影响的静态页。动态页和列表缓存按站点 TTL 过期。不需要清空整个 Redis。
+
+### CLI 配置
+
+使用 PHP CLI 7.4 或兼容版本，启用 pdo_mysql、mbstring、curl、json 和有效 CA 证书。建议启用 GD 复核封面。数据库沿用 `application/database.php`、`application/database.local.php` 与 `MACCMS_DB_*`，先确认目标库、端口和前缀。若填写 DSN，实际选库必须与 `MACCMS_DB_DATABASE` 一致。首次写入需要在目标库建两张 InnoDB 表，默认名为 `mac_vod_audit` 和 `mac_vod_signal`，不更改 `mac_vod` 的表结构或引擎。站点的数据库用户须可读信号表。
+
+宝塔 Shell 任务使用同一系统用户和站点 PHP CLI。将变量放入 Web 根目录之外、仅任务用户可读的文件，例如 `/www/private/zglzh/metadata.env`，权限 600。不要把凭据写进 Git、命令参数或运行日志。下列占位符需按实际环境替换。
+
+```bash
+export TMDB_READ_ACCESS_TOKEN='替换为只读令牌'
+# 没有令牌时删除上一行，使用下面一行
+# export TMDB_API_KEY='替换为 v3 密钥'
+export TMDB_BASE_URL='https://api.themoviedb.org/3'
+# export TMDB_BASE_URL='https://自有可信域名/3'
+# export TMDB_PROXY='socks5://127.0.0.1:1080'
+export TMDB_IP_VERSION=4
+export VOD_STATE_DIR='/www/private/zglzh/metadata'
+# export RANK_IMAGE_HOSTS='img.example.com,cdn.example.com'
+# export DOUBAN_BASE_URL='https://授权网关域名/v1'
+# export DOUBAN_ACCESS_TOKEN='替换为网关令牌'
+```
+
+- [TMDB v3 鉴权](https://developer.themoviedb.org/docs/authentication-application)优先使用 Bearer，只在令牌为空时发送 `api_key`。401/403 立即中止。所有 TMDB 请求带 `language=zh-CN`。`TMDB_BASE_URL` 应填到 v3 根路径，Worker 需透传路径、查询参数、Authorization 和状态码。只允许可信 HTTPS 地址，禁用重定向。支持 `http://`、`https://`、`socks5://`、`socks5h://` 代理。默认直连并强制 IPv4，`TMDB_IP_VERSION` 也接受 `6` 或 `auto`。代理远程解析目标时，目标 IP 版本由代理决定。密钥模式注意在自建反代屏蔽 URL 查询日志。上线前核对 [TMDB 的使用与署名要求](https://developer.themoviedb.org/docs/faq)。
+- `--rate` 默认每秒 2 次，支持整数 1–10 或 0.1–0.9。网络错误、[429](https://developer.themoviedb.org/docs/rate-limiting) 和 5xx 最多重试三次，指数退避并遵守 Retry-After，超过 120 秒停止留待下次续跑。接口异常不会推进失败影片的断点。
+- 未配置豆瓣网关时不请求豆瓣。可选的 `DOUBAN_BASE_URL` 是站方授权数据适配器，需支持 `GET /subject/{现有vod_douban_id}` 和 `GET /hot`。前者返回一条记录，404 表示缺失，后者按热度降序返回 `{"results":[... ]}`。单条结构示例为 `{"id":1234567,"media_type":"tv","title":"示例剧","year":2026,"season":2,"actors":["演员甲"],"directors":["导演乙"],"genres":[16],"score":8.2,"overview":"简介","chinese":true}`。电影用 `movie`，无季号可省略，类型用 TMDB 数字编号。两个来源的凭据和代理隔离。豆瓣两次请求至少相隔 2 秒，重试退避 4、8、16 秒。仅按原豆瓣 ID 核对资料，绝不把 TMDB ID 或分数填进豆瓣字段。
+
+### 首次全量、断点和回滚
+
+```bash
+cd /www/wwwroot/www.zglzh.com
+. /www/private/zglzh/metadata.env
+PHP=/www/server/php/74/bin/php
+# 仅请求 TMDB 电影周榜，验证凭据、反代与网络，不连接数据库
+"$PHP" scripts/sync-hot-rankings.php --check-api
+"$PHP" scripts/proofread-metadata.php --scope=hot --limit=20 --rate=2 --dry-run
+"$PHP" scripts/proofread-metadata.php --scope=recent --limit=20 --dry-run
+"$PHP" scripts/sync-hot-rankings.php --cleanup-only --dry-run
+"$PHP" scripts/sync-hot-rankings.php --pages=2 --dry-run
+
+# 核对预览后首次全量。all 已含 hot 和 recent，按优先级去重
+"$PHP" scripts/proofread-metadata.php --scope=all --limit=500 --rate=2
+# 抄录首次实写输出首行 batch_id，每次用同一个批号续跑，直到 position 等于 total
+BATCH='替换为首次实写批号'
+"$PHP" scripts/proofread-metadata.php --resume="$BATCH" --limit=500 --rate=2
+
+# 可先独立清理异常周月计数，无需 API 凭据。正常热榜同步也包含清理
+"$PHP" scripts/sync-hot-rankings.php --cleanup-only
+"$PHP" scripts/sync-hot-rankings.php --pages=2 --rate=2
+```
+
+- `hot` 从已发布推荐位、最新 100 条、首页四大分类各 25 条、已同步的外部热榜及站内总/周/月榜各前 2,000 条取并集。`recent` 为已发布的 2024–2026 年影片。`all` 在上述两层之后遍历全部剩余 ID，优先异常年份、0/1 分、缺主演或简介，组内按 `vod_id` 升序。一次冻结 ID 队列，每次读取 50 条以内，逐片保存进度。默认范围 hot、上限 100，`--limit` 计处理行数，`changes` 计实际变动的审计条目数。锁片和消失的记录跳过并记录。
+- 断点保存在输出的 `state_dir`（默认用户目录下 `.zglzh`，按库和前缀隔离），包含 `批号.queue.json`、`批号.state.json`，有待审项时另有 `批号.review.jsonl`。预览不建表、不写数据库，会输出字段差异并单独保存断点。预览续跑须仍带 `--dry-run`。实写请新建批次。批次完成后新采集的 ID 要新开批次才会纳入。报告和日志需留在站外。
+- [电影搜索](https://developer.themoviedb.org/reference/search-movie)和[剧集搜索](https://developer.themoviedb.org/reference/search-tv)清洗语言、清晰度、全集等后缀，保留续集数字，分季作品另取[当季资料](https://developer.themoviedb.org/reference/tv-season-details)。片名一致 50 分，类型 15 分，同年 25 分或相邻年 10 分，主演交集 1 人 15 分、至少 2 人 25 分，同豆瓣 ID 30 分。门槛 90，超过 ±1 年、演员冲突、类型/季号冲突、同名近年多版本、未排除的多页结果、来源矛盾都转人工。动漫和综艺还检查类型编号。
+- 高置信命中才对齐年份和评分，优先有效豆瓣分，否则采用至少 20 票的 TMDB 分。地区、语言、导演、主演、简介与正文只补空缺和明确占位值。保留现有英文别名、豆瓣 ID 和封面。播放源、播放/下载 URL、主键、投票统计、添加及更新时间均不在 CLI 可写字段内。
+- 同库同前缀使用 MySQL 命名锁，避免全量、热榜及回滚重叠。安装表为 MyISAM，无法依靠一次事务撤销整批。每项先在独立审计表写入 `prepared` 前后快照与来源，再按原值条件更新并确认 `applied`。异常中断需检查该批状态，已落库的 `prepared` 也可回滚。冲突不强制覆盖，记录待审。正常退出码 0，异常为 1，有并发冲突为 2。
+
+```bash
+# 用对应实写批号，多个批次按从新到旧的顺序操作，回滚无需 API 凭据
+"$PHP" scripts/proofread-metadata.php --rollback="$BATCH" --dry-run
+"$PHP" scripts/proofread-metadata.php --rollback="$BATCH"
+RANK_BATCH='替换为热榜实写批号'
+"$PHP" scripts/sync-hot-rankings.php --rollback="$RANK_BATCH" --dry-run
+"$PHP" scripts/sync-hot-rankings.php --rollback="$RANK_BATCH"
+```
+
+回滚按审计倒序执行，当前值须与批次写入值一致，遇后续人工修改或新增点击会跳过相应冲突条目。回滚本身也有新批号和快照，成功还原的原条目标记为 `undone`，重复回滚不碰后续同值更新。已回滚的校对批次不能继续跑，须新建。保留审计表及独立数据库备份。
+
+### 热度规则与宝塔任务
+
+- 站内总访问、日访问和最后访问时间保持原样。仅将大于总访问的周/月计数，或从未记录访问时间且在 1–1000 内的周/月计数归零。不能仅凭 900–999 就认定为假。月榜按本月有效访问，周榜无外部信号时按本周有效访问，沿用 CMS 周日零点起算。站内累计仍含无法从现有数据可靠区分的历史基数。
+- 拉取 [电影周趋势](https://developer.themoviedb.org/reference/trending-movies)、[剧集周趋势](https://developer.themoviedb.org/reference/trending-tv)和 [电影](https://developer.themoviedb.org/reference/movie-popular-list)、[剧集](https://developer.themoviedb.org/reference/tv-series-popular-list) Popular。趋势取首屏，`--pages` 为 Popular 各自页数，默认 2，最多 10。只接受库内已发布、未锁、无版权限制、启用播放器有对应 HTTP(S) 有效路径、唯一高置信命中的影片。播放地址做结构校验，不发起实际播放请求。外部空榜、数据请求失败或周榜无可用匹配时中止，保留旧榜。
+- 周热度以 10000 除以名次平方根，华语加权 1.25，豆瓣热门再乘 0.8 后叠加。最热综合分为周热度 65% 加 Popular 35%。独立信号表的 `rank_week`、`rank_popular` 分别供周榜和按最热排序使用，热度独立展示，不累加到访问次数。未上榜作品仍可通过分页筛选。掉榜权重清零。
+- 只接管未锁定的 1、9 级，保留人工 2–8 级。仅当年和上年影片参与推荐，轮播最多 9 条，要求周热度至少 2000、评分至少 7，优先检查实际轮播图，再按模板降级规则检查海报。只读 `upload/` 本地图和 `RANK_IMAGE_HOSTS` 中逐个列明的 HTTPS 公网图床，禁止重定向。JPEG/PNG/WebP 需 12 KiB–3 MiB，短边至少 360、长边至少 600、长宽比不超过 2.5、最多 800 万像素。1 级最多 25 条，要求评分至少 6 且有海报地址。**有效周榜下无合格轮播会下架旧轮播**，请先核对预览 `slides`、`recommended` 与图床名单。不会用陈年片填满空缺。
+- 宝塔建议每 6 小时同步热榜一次。首次全量按每 15–30 分钟续跑 500 条起步，根据实测耗时调整，避开热榜、采集和静态化。全量完成后每天低峰新开 hot、每周新开 recent，分别按批号续跑至结束，避免每次只处理队首。每月或季度评估是否重跑 all。每次任务先执行上方 `cd`、加载环境和指定 PHP 路径。检查退出码、最近成功时间、命中数和待审报告，定期归档过期断点。任务未自动安装。
+
+### 本地验证
+
+- Windows，PHP 7.4.3 / 8.2.35，MySQL 5.7.26。用安装 SQL 创建隔离的 MyISAM 影片表，审计和信号为 InnoDB。固定接口样本实测预览无 DDL/写库，分批校对新增 10 个变更，热榜新增 7 个变更，两个脚本原样重跑均为 0。验证 401 停止与断点恢复、异名冲突、无效播放地址、空榜保留、字段白名单、人工并发保护、中断后 prepared、回滚逐字段一致、旧回滚不影响新批次。另从 CLI 直接验证独立清理、幂等和回滚。
+- 另用 124,225 条本地合成数据，在 128 MB PHP 内存限制下建立全量预览队列，先处理 3 条再续跑至 7 条。该规模测试验证选片与断点，未执行 12 万次外部请求。当前环境无 TMDB 凭据，本机 PHP 无凭据直连电影周榜的 IPv4 探测在 5 秒后超时（cURL 28）。鉴权、Worker 路径、代理、分季资料、豆瓣、退避和远程封面使用固定样本测试，生产环境需先运行 `--check-api`。
+- 复测命令如下。指定仅供测试的本机库，名称含 `test`。采集和前台使用 PHP 7.4，工具测试还覆盖 PHP 8.2。
+
+```bash
+export MACCMS_DB_HOSTNAME=127.0.0.1 MACCMS_DB_DATABASE=zglzh_test
+php scripts/tests/collect.php
+php scripts/tests/public-scores.php
+php scripts/tests/public-scores.php --empty-rank
+php scripts/tests/public-scores.php --without-signals
+php scripts/tests/matcher.php
+php scripts/tests/cover.php
+php scripts/tests/api.php
+php scripts/tests/metadata.php
+```
+
 ## 2026-12-26 · 收紧后台入口，修复搜索并发、海螺公共模板和排行榜
 
 ### 代码改动与排查结论
