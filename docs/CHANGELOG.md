@@ -1,5 +1,20 @@
 # 修改记录
 
+## 2026-12-27 · 修复光速等 AES-128 HLS 直连线路无法起播
+
+### 播放与恢复
+
+- `static/player/movie.js` 对普通视频文件沿用原生播放。HLS 和无后缀签名地址优先检查本地 hls.js 的 MSE 支持，避免浏览器返回 `maybe` 就跳过 hls.js。库不可用或恢复失败时，仅在支持原生 HLS 的浏览器上尝试一次原生播放。若此前未能启动 hls.js，原生失败后可再尝试一次加载库。
+- 每次播放的致命媒体错误和网络错误各自动恢复一次。清单请求或解析失败时重新请求清单。切换播放方式、手动重试及离页时清理旧实例，忽略过期的错误回调和播放请求。自动尝试耗尽后显示“重新加载”。
+- `movie.html` 引用 `movie.js?v=20261227-1`。原有 `dplayer/hls.min.js` 版本为 0.9.1，与线上文件的 SHA-256 一致，实测可播放该片源。保留本地库和原 CSP，不引入外部脚本。
+
+### 验证与星河部署
+
+- Node.js 22 下 `node --check static/player/movie.js`、`node --check scripts/tests/movie-player.js` 和 `node --test scripts/tests/movie-player.js` 通过。15 项回归覆盖播放优先级、无 MSE 降级、文件直连、双向回退、重试上限、重复事件和旧实例隔离。无 MSE 场景使用模拟测试，未在 iOS 真机验证。
+- Windows Chrome 159 在基线 `138c8b3` 上播放 `https://v.gsuus.com/play/dJ6ErYJd/index.m3u8`，原生路径取得清单、密钥及首片后报错 4，解码 0 帧。修复后通过本地播放器和真实跨源 AES-128 流播放，Chrome 跨过首片，约 12 秒解码 291 帧，Edge 159 约 2.5 秒解码 63 帧。两者均为 1792×1080，丢帧 0，无 CSP 违规。
+- Chrome 模拟首次清单 404、脚本首次加载失败及播放中致命媒体错误，均能恢复。清单连续 404 时，hls.js 请求两次、原生请求一次后停止。在[《编个丈夫》光速线路](https://www.zglzh.com/player/125197/index_1_1.html)仅用浏览器本地替换上述两份播放器文件，直连验证约 4 秒解码 99 帧。未部署星河。
+- 从 `138c8b3` 按[星河手册第一节](xinghe-vod-sources.md#1-备份拉取安装)的快进脚本发布即可，无需执行 SQL 或重装任务。若有静态缓存，刷新 `/static/player/movie.html` 和 `/static/player/movie.js`。用 Chrome 复测光速线路，核对新版脚本、本地 hls.js、`enc.key` 和 `gs.gszyi.com:999` 分片请求，确认画面与进度持续前进。
+
 ## 2026-12-26 · 老片域名批次修复与四站独立采集
 
 ### 发布与使用
