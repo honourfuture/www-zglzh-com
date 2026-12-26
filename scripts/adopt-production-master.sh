@@ -13,6 +13,16 @@ first_merge=253b0f5553fab7978cf7295b81cb9d83b46f0e39
 bootstrap=0cf6ace953c35db898dc3cc6f112361218f57a43
 target=$(git rev-parse --verify 'refs/remotes/origin/master^{commit}')
 git merge-base --is-ancestor "$bootstrap" "$target" || fail 'origin/master 不包含已审核的部署基准。'
+if git cat-file -e "$target:admin.php" 2>/dev/null; then fail '发布版本仍含默认后台入口 admin.php。'; fi
+git cat-file -e "$target:zglzh-backend.php" || fail '发布版本缺少站点后台入口。'
+check_backend() {
+    [ -f zglzh-backend.php ] || fail '请检查站点后台入口 zglzh-backend.php。'
+    # Git removes the tracked default entry. Never overwrite an operator's local copy.
+    if [ -e admin.php ] || [ -L admin.php ]; then
+        fail '请核对并删除线上残留的 admin.php，同时删除宝塔中指向后台的 admin.php 重写。'
+    fi
+    echo '请确认宝塔伪静态已移除 admin.php 到 zglzh-backend.php 的重写，并禁止访问内部文件。'
+}
 current=$(git symbolic-ref -q HEAD) || fail '当前不是本地分支。'
 head=$(git rev-parse HEAD)
 git diff --cached --quiet HEAD -- || fail '暂存区有修改，请先核对。'
@@ -85,6 +95,7 @@ if [ "$current" = refs/heads/master ] && [ "$migrate" -eq 0 ]; then
     check_new_paths "$head" "$target"
     git -c core.fileMode=false merge --ff-only "$target"
     git branch --set-upstream-to=origin/master master
+    check_backend
     echo "master 已部署 $(git rev-parse --short HEAD)"
     exit 0
 fi
@@ -181,4 +192,5 @@ else
     git symbolic-ref HEAD refs/heads/master
 fi
 git branch --set-upstream-to=origin/master master
+check_backend
 echo "线上已切换到 master $(git rev-parse --short HEAD)"

@@ -140,9 +140,10 @@
                     success: function(data) {
                         var _list="";
                         $.each(data.list,function(i,e){
-                            _list+='<li class="hl-list-item hl-col-xs-12"><div class="hl-item-wrap"><div class="row"><div class="hl-item-div"><div class="hl-item-pic hl-col-xs-4 hl-col-lg-30w"><a href="'+e.detail_link+'" title="'+e.art_name+'" class="hl-item-thumb hl-lazy" style="background-image:url('+e.art_pic+')"><span class="hl-pic-icon hl-hidden-xs"><i class="iconfont hl-icon-lianjie"></i></span></a></div><div class="hl-item-content hl-col-xs-8 hl-col-lg-70w"><a class="hl-text-site" href="'+e.detail_link+'" title="'+e.art_name+'"><div class="hl-item-title">'+e.art_name+'</div><p class="hl-lc-2 hl-hidden-xs hl-text-subs">'+e.art_blurb+'</p></a><div class="hl-item-blurb hl-lc-1 hl-text-muted"><span><i class="hl-item-class">'+e.type.type_name+'</i><i>'+e.art_time+'</i></span></div></div></div></div></div></li>'
+                            _list+='<li class="hl-list-item hl-col-xs-12"><div class="hl-item-wrap"><div class="row"><div class="hl-item-div"><div class="hl-item-pic hl-col-xs-4 hl-col-lg-30w"><a href="'+e.detail_link+'" title="'+e.art_name+'" class="hl-item-thumb hl-lazy" data-original="'+String(e.art_pic || '').replace(/"/g, '&quot;')+'"><span class="hl-pic-icon hl-hidden-xs"><i class="iconfont hl-icon-lianjie"></i></span></a></div><div class="hl-item-content hl-col-xs-8 hl-col-lg-70w"><a class="hl-text-site" href="'+e.detail_link+'" title="'+e.art_name+'"><div class="hl-item-title">'+e.art_name+'</div><p class="hl-lc-2 hl-hidden-xs hl-text-subs">'+e.art_blurb+'</p></a><div class="hl-item-blurb hl-lc-1 hl-text-muted"><span><i class="hl-item-class">'+e.type.type_name+'</i><i>'+e.art_time+'</i></span></div></div></div></div></div></li>'
                         });
                         $('#list').append(_list);
+                        Conch.Images.Lazyload('#list');
                         $that.attr("data-page", parseInt($that.attr("data-page")) + 1);
                         if ($that.attr("data-page") == '20'||_list == '') {
                            $that.hide();

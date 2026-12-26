@@ -1,11 +1,15 @@
 <?php
 namespace app\index\controller;
-use think\Controller;
+use app\index\SearchResponse;
 
 class Vod extends Base
 {
     public function __construct()
     {
+        // 父类初始化用户组就可能访问数据库，故在此之前设置本次搜索请求的异常页。
+        if (in_array(request()->action(), ['search', 'ajax_search'], true)) {
+            SearchResponse::registerErrorPage();
+        }
         parent::__construct();
     }
 

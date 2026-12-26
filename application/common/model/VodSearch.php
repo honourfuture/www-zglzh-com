@@ -34,27 +34,34 @@ class VodSearch extends Base {
         }
         $search_key = md5($search_word . '@' . $search_field);
         $where = ['search_key' => $search_key];
-        $search_row = $this->where($where)->field("search_result_ids, search_hit_count")->find();
+        $search_row = $this->where($where)->field("search_result_ids")->find();
         if (empty($search_row)) {
             $where_vod = [];
             $where_vod[$search_field] = ['LIKE', '%' . $search_word . '%'];
             $id_list = Db::name('Vod')->where($where_vod)->order("vod_id ASC")->column("vod_id");
             $id_list = is_array($id_list) ? $id_list : [];
-            $this->insert([
+            // 同词冷查可能同时未命中。只累加已存在的记录，避免覆盖采集进程追加的影片。
+            $now = time();
+            Db::execute('INSERT INTO `' . $this->getTable() . '`
+                (search_key, search_word, search_field, search_hit_count, search_last_hit_time,
+                 search_update_time, search_result_count, search_result_ids)
+                VALUES (:search_key, :search_word, :search_field, 1, :search_last_hit_time,
+                        :search_update_time, :search_result_count, :search_result_ids)
+                ON DUPLICATE KEY UPDATE search_hit_count = search_hit_count + 1,
+                    search_last_hit_time = GREATEST(search_last_hit_time, :hit_time)', [
                 'search_key'           => $search_key,
-                'search_word'          => mb_substr($search_word, 0, 128),
+                'search_word'          => mb_substr($search_word, 0, 128, 'UTF-8'),
                 'search_field'         => mb_substr($search_field, 0, 64),
-                'search_hit_count'     => 1,
-                'search_last_hit_time' => time(),
-                'search_update_time'   => time(),
+                'search_last_hit_time' => $now,
+                'search_update_time'   => $now,
                 'search_result_count'  => count($id_list),
                 'search_result_ids'    => join(',', $id_list),
+                'hit_time'             => $now,
             ]);
         } else {
             $id_list = explode(',', (string)$search_row['search_result_ids']);
             $id_list = array_filter($id_list);
-            $this->where($where)->update([
-                'search_hit_count'     => $search_row['search_hit_count'] + 1,
+            $this->where($where)->inc('search_hit_count')->update([
                 'search_last_hit_time' => time(),
             ]);
         }

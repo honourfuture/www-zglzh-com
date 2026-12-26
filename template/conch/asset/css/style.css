@@ -256,6 +256,8 @@ input,textarea {border-radius:0;-webkit-appearance: none;}
 .conch-content .hl-row-box .hl-rb-type-child.hl-rb-type-slide a{width:auto;padding: 0 10px;margin-right: 0;font-size: 15px;}
 
 /* vodlist */
+/* Keep the configured loading image until an actual cover fails. */
+.hl-lazy,.hl-lazy.hl-cover-missing{background-image:url("../img/load.gif");background-repeat:no-repeat;}
 .conch-content .hl-row-box .hl-list-item{margin-bottom:15px;}
 .conch-content .hl-row-box .hl-list-item .score{font-size:13px;font-weight:700;margin-right:5px;}
 .conch-content .hl-row-box .hl-item-thumb{position:relative;display:block;overflow:hidden;padding-top:145%;background-position:50% 50%;background-size:cover;}

@@ -1,9 +1,13 @@
+# Include at server scope, before the site's other rewrites.
+if ($uri ~* ^/(admin\.php|AGENTS\.md|nginx\.htaccess|docs|scripts|说明文档)(/|$)) {
+    return 404;
+}
+
 location / {
- if (!-e $request_filename) {
-        rewrite ^/index.php(.*)$ /index.php?s=$1 last;
-        rewrite ^/admin.php(.*)$ /zglzh-backend.php?s=$1 last;
-        rewrite ^/api.php(.*)$ /api.php?s=$1 last;
+    if (!-e $request_filename) {
+        rewrite ^/index\.php(/.*)$ /index.php?s=$1 last;
+        rewrite ^/zglzh-backend\.php(/.*)$ /zglzh-backend.php?s=$1 last;
+        rewrite ^/api\.php(/.*)$ /api.php?s=$1 last;
         rewrite ^(.*)$ /index.php?s=$1 last;
-        break;
-   }
+    }
 }

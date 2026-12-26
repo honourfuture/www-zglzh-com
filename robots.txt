@@ -11,6 +11,7 @@ User-agent: DataForSeoBot
 Disallow: /
 
 User-agent: *
-Disallow:
+Disallow: /vodsearch/
+Disallow: /api.php/
 
 Sitemap: https://www.zglzh.com/rss/index.xml

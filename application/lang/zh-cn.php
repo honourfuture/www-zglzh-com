@@ -457,6 +457,8 @@ return [
 
     'page_not_found'=>'页面不存在',
     'search_close'=>'搜索功能关闭中',
+    'search_retry'=>'搜索过于频繁，请在 %d 秒后重试。',
+    'search_unavailable'=>'搜索服务暂时不可用，请在 %d 秒后重试。',
     'show_close'=>'筛选页功能关闭中',
     'ajax_close'=>'ajax页功能关闭中',
     'frequently'=>'请不要频繁操作',
@@ -889,7 +891,7 @@ https://www.baidu.com/123.jpg
     'admin/system/config/search_timespan'=>'搜索间隔',
     'admin/system/config/search_timespan_tip'=>'单位秒，建议设置为3秒以上',
     'admin/system/config/search_len'=>'搜索参数长度',
-    'admin/system/config/search_len_tip'=>'搜索页+筛选页单个参数长度限制,默认10个字符,超过自动截取。',
+    'admin/system/config/search_len_tip'=>'搜索页和筛选页单个参数的字符上限。留空时关键词、名称、演员、导演默认 64 个字符，其余受限字段默认 10 个。填写正整数可统一设置。',
     'admin/system/config/404'=>'404页面',
     'admin/system/config/404_tip'=>'自定义404页面，页面放在模板的public目录下无需后缀名，默认为jump',
     'admin/system/config/show'=>'筛选页开关',

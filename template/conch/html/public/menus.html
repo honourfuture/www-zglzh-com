@@ -24,7 +24,7 @@
                         {/if}
                     </li>
                     {/if}
-                    {if$conch['nav']['custom']['PC-1']==1}
+                    {if $conch['nav']['custom']['PC-1']==1 && trim($conch['nav']['custom']['link-1']) !== ''}
                     <li class="hl-menus-item">
                         <a href="{$conch['nav']['custom']['link-1']}"><i class="iconfont {$conch['nav']['custom']['code-1']}"></i><span>{$conch['nav']['custom']['title-1']}</span></a>
                     </li>
@@ -44,7 +44,7 @@
                     </li>{/if}{/if}
                     {/maccms:type}
                     {/if}
-                    {if$conch['nav']['custom']['PC-2']==1}
+                    {if $conch['nav']['custom']['PC-2']==1 && trim($conch['nav']['custom']['link-2']) !== ''}
                     <li class="hl-menus-item">
                         <a href="{$conch['nav']['custom']['link-2']}"><i class="iconfont {$conch['nav']['custom']['code-2']}"></i><span>{$conch['nav']['custom']['title-2']}</span></a>
                     </li>
@@ -79,7 +79,7 @@
                         <a href="{$conch['nav']['aid']['link-7']|mac_default=mac_url('label/rank')}"{if condition="$maccms.aid eq 7"} class="active"{/if}><i class="iconfont hl-icon-paihang"></i><span>{$conch['nav']['aid']['title-7']|mac_default='排行'}</span></a>
                     </li>
                     {/if}
-                    {if$conch['nav']['custom']['PC-3']==1}
+                    {if $conch['nav']['custom']['PC-3']==1 && trim($conch['nav']['custom']['link-3']) !== ''}
                     <li class="hl-menus-item">
                         <a href="{$conch['nav']['custom']['link-3']}"><i class="iconfont {$conch['nav']['custom']['code-3']}"></i><span>{$conch['nav']['custom']['title-3']}</span></a>
                     </li>

@@ -2440,6 +2440,26 @@ function mac_url($model,$param=[],$info=[])
 
     return $url;
 }
+
+// Use the routed path (without query parameters) or the static generator's output path.
+function mac_canonical_url($path = null)
+{
+    if ($path === null) {
+        $path = MAC_PATH . ltrim(request()->pathinfo(), '/');
+    }
+    $path = '/' . ltrim(substr($path, 0, strcspn($path, '?#')), '/');
+    if (in_array($path, [MAC_PATH . 'index.php', MAC_PATH . 'index.html', MAC_PATH . 'wap_index.html'], true)) {
+        $path = MAC_PATH;
+    }
+    // PATH_INFO may already be decoded by PHP. Encode each segment exactly once.
+    $segments = explode('/', $path);
+    foreach ($segments as &$segment) {
+        $segment = rawurlencode(rawurldecode($segment));
+    }
+    unset($segment);
+    return 'https://www.zglzh.com' . implode('/', $segments);
+}
+
 function mac_url_page($url,$num)
 {
     $url = str_replace(MAC_PAGE_SP.'PAGELINK',($num>1 ? MAC_PAGE_SP.$num : ''),$url);
@@ -2892,10 +2912,17 @@ function mac_escape_param($param)
 
 function mac_search_len_check($param)
 {
+    // 后台明确指定的正数仍适用于所有字段。留空时为片名、人名保留更多空间。
+    $configured = isset($GLOBALS['config']['app']['search_len']) ? (int)$GLOBALS['config']['app']['search_len'] : 0;
     $psm = array('wd','tag','class','letter','name','state','level','area','lang','version','actor','director','starsign','blood');
     foreach($psm as $v){
-        if(mb_strlen($param[$v]) > $GLOBALS['config']['app']['search_len']){
-            $param[$v] = mac_substring($param[$v],$GLOBALS['config']['app']['search_len']);
+        if (!isset($param[$v]) || !is_string($param[$v])) {
+            continue;
+        }
+        $default = in_array($v, ['wd', 'name', 'actor', 'director'], true) ? 64 : 10;
+        $limit = $configured > 0 ? $configured : $default;
+        if (mb_strlen($param[$v], 'UTF-8') > $limit) {
+            $param[$v] = mb_substr($param[$v], 0, $limit, 'UTF-8');
         }
     }
     return $param;

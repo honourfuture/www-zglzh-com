@@ -58,13 +58,44 @@ var Conch = {
             Conch.Images.Lazyload();
             Conch.Images.Qrcode();
         },
-		'Lazyload': function() {		
-            $(".hl-lazy").lazyload({
-                effect: "fadeIn",
-                threshold: 200,
-                failurelimit: 20,
+        'Lazyload': function(scope) {
+            // A single observer also sees hidden actor panels when their tab opens.
+            if (!this.observer && window.IntersectionObserver) {
+                this.observer = new IntersectionObserver(function(entries, observer) {
+                    entries.forEach(function(entry) {
+                        if (!entry.isIntersecting) return;
+                        observer.unobserve(entry.target);
+                        Conch.Images.LoadCover(entry.target);
+                    });
+                }, {rootMargin: '200px'});
+            }
+            var observer = this.observer;
+            $(scope || document).find('.hl-lazy').each(function() {
+                if (this.coverRequested) return;
+                this.coverRequested = true;
+                if (observer) observer.observe(this);
+                else Conch.Images.LoadCover(this);
             });
-		},
+        },
+        'LoadCover': function(thumb) {
+            var src = (thumb.getAttribute('data-original') || '').trim();
+            function missing() {
+                thumb.style.backgroundImage = '';
+                $(thumb).addClass('hl-cover-missing');
+            }
+            // mac_url_img('') can return the site root. Never request it as an image.
+            if (!src || src === '/' || src === maccms.path || src === maccms.path + '/') {
+                missing();
+                return;
+            }
+            var image = new Image();
+            image.onerror = missing;
+            image.onload = function() {
+                if (image.naturalWidth <= 1 || image.naturalHeight <= 1) return missing();
+                thumb.style.backgroundImage = 'url(' + JSON.stringify(image.src) + ')';
+            };
+            image.src = src;
+        },
 		'Qrcode': function() {
             $('.hl-cans').each(function(){
                 if ($(this).length) {
@@ -179,9 +210,9 @@ var Conch = {
                 on: {
                     init: function(){
                         this.$el.parents('.conch-br-box').removeClass('hl-hidden');
+                        Conch.Images.Lazyload(this.el);
                     },
                     slideChangeTransitionEnd: function(){
-                        $('.hl-lazy').lazyload({threshold: 130});
                         this.slides.find('.hl-br-thumb').css('opacity','1');
                     },
                 },
@@ -207,14 +238,6 @@ var Conch = {
                     el: '.swiper-pagination',
                     type: 'fraction',
                 },
-                on: {
-                    slideChangeTransitionEnd: function(){
-                        $('.hl-lazy').lazyload({threshold: 130});
-                    },
-                    touchEnd: function(){
-                        $('.hl-lazy').lazyload({threshold: 130});
-                    },
-                }, 
                 breakpoints: {
                    1199: {
                       slidesPerView: 5,
@@ -245,14 +268,6 @@ var Conch = {
                     el: '.swiper-pagination',
                     type: 'fraction',
                 },
-                on: {
-                    slideChangeTransitionEnd: function(){
-                        $('.hl-lazy').lazyload({threshold: 130});
-                    },
-                    touchEnd: function(){
-                        $('.hl-lazy').lazyload({threshold: 130});
-                    },
-                }, 
                 breakpoints: {
                    1199: {
                       slidesPerView: 4,
@@ -272,11 +287,6 @@ var Conch = {
                 freeMode: true,
                 slidesPerView: 'auto',
                 slideClass: 'hl-slide-swiper',
-                on: {
-                    touchEnd: function(){
-                        $('.hl-lazy').lazyload({threshold: 130});
-                    },
-                },
             });   
         },
 		
@@ -567,9 +577,10 @@ var Conch = {
 				var json=eval("("+get_history+")");
 				var list="";
 				for(i=0;i<json.length;i++){
-					list = list + '<li class="hl-public-item"><a title="'+json[i].name+'" href="'+json[i].link+'"><div class="hl-item-pic hl-col-xs-4"><div class="hl-item-thumb hl-lazy" data-original="'+json[i].pic+'" style="background-image:url('+json[i].pic+');"><span class="hl-pic-icon hl-hidden-xs"><i class="iconfont hl-icon-bofang-fill"></i></span></div></div><div class="hl-item-content hl-col-xs-8"><div class="hl-item-title hl-text-site hl-lc-2">'+json[i].name+'</div><div class="hl-item-blurb hl-text-muted hl-lc-1"><span>继续观看'+json[i].part+'</span></div></div></a></li>';
+					list = list + '<li class="hl-public-item"><a title="'+json[i].name+'" href="'+json[i].link+'"><div class="hl-item-pic hl-col-xs-4"><div class="hl-item-thumb hl-lazy" data-original="'+String(json[i].pic || '').replace(/"/g, '&quot;')+'"><span class="hl-pic-icon hl-hidden-xs"><i class="iconfont hl-icon-bofang-fill"></i></span></div></div><div class="hl-item-content hl-col-xs-8"><div class="hl-item-title hl-text-site hl-lc-2">'+json[i].name+'</div><div class="hl-item-blurb hl-text-muted hl-lc-1"><span>继续观看'+json[i].part+'</span></div></div></a></li>';
 				}
 				$("#hl-history").append(list);
+                Conch.Images.Lazyload('#hl-history');
 				$(".hl-hy-title").append('<a class="hl-hy-clear hl-text-muted hl-pull-right" target="_self" href="javascript:void(0)" onclick="Conch.History.Clear();"><i class="iconfont hl-icon-lajitong">清空</a>');
 			}else{
 				$("#hl-history").append('<li class="hl-empty-wrap hl-text-center hl-col-xs-12"><i class="iconfont hl-icon-wushuju"></i><p>暂无记录</p><p class="hl-user-tips"><a class="hl-bg-conch mac_user" href="javascript:void(0)">登录查看更多</a></p></li>');
@@ -710,7 +721,6 @@ var Conch = {
                 if ($(this).length) {
                     $(this).hover(function(){
                         $(this).find(".hl-alert-box").show();
-                        $(this).find('.hl-lazy').lazyload({threshold: 100});
                     },function(){
                         $(this).find(".hl-alert-box").hide();
                     })
@@ -732,7 +742,6 @@ var Conch = {
                                 $this.parent().addClass('hl-data-show');
                             }
                         }
-                        $this.find('.hl-lazy').lazyload({threshold: 100});
                         Conch.Alert.Close();
                     });
                 }
@@ -895,7 +904,6 @@ var Conch = {
                         $box2.hide();
                         $box.eq($t).show();
                         $box2.eq($t).show();
-                        $_this.find('.hl-tabs-box .hl-lazy').lazyload({threshold: 100});
                     })
                 }       
             });
@@ -915,9 +923,6 @@ var Conch = {
                        $(this).closest('.hl-row-box', '.hl-change-list').find(divs[i]).removeClass('hl-show').addClass('hl-hide'); 
                     }
                     $(this).closest('.hl-row-box', '.hl-change-list').find(divs[selectedDiv]).removeClass('hl-hide').addClass('hl-show'); 
-                    $('.hl-lazy').lazyload({
-                        threshold: 130
-                    });
                 });
             }
         },

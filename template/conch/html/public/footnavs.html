@@ -9,7 +9,7 @@
 			</a>
 		</li>
 		{/if}
-        {if$conch['nav']['custom']['mobile-1']==1}
+        {if $conch['nav']['custom']['mobile-1']==1 && trim($conch['nav']['custom']['link-1']) !== ''}
         <li class="hl-fn-item">
             <a href="{$conch['nav']['custom']['link-1']}">
                 <i class="iconfont {$conch['nav']['custom']['code-1']}"></i>
@@ -27,7 +27,7 @@
 		</li>
 		{/maccms:type}
         {/if}
-        {if$conch['nav']['custom']['mobile-2']==1}
+        {if $conch['nav']['custom']['mobile-2']==1 && trim($conch['nav']['custom']['link-2']) !== ''}
         <li class="hl-fn-item">
             <a href="{$conch['nav']['custom']['link-2']}">
                 <i class="iconfont {$conch['nav']['custom']['code-2']}"></i>

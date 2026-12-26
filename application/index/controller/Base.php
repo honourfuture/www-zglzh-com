@@ -1,6 +1,8 @@
 <?php
 namespace app\index\controller;
+use app\index\SearchResponse;
 use think\Controller;
+use think\exception\HttpResponseException;
 use app\common\controller\All;
 
 class Base extends All
@@ -53,12 +55,17 @@ class Base extends All
     protected function check_search($param,$aj=0)
     {
         if($GLOBALS['config']['app']['search'] ==0){
-            echo $this->error(lang('search_close'));
-            exit;
+            throw new HttpResponseException(SearchResponse::create(403, lang('search_close')));
         }
-        if($param['page']==1 && mac_get_time_span("last_searchtime") < $GLOBALS['config']['app']['search_timespan']){
-            echo $this->error(lang('search_frequently')."".$GLOBALS['config']['app']['search_timespan']."".lang('seconds'));
-            exit;
+        $interval = (int)$GLOBALS['config']['app']['search_timespan'];
+        if ($param['page'] == 1 && $interval > 0) {
+            $now = time();
+            $wait = (int)session('last_searchtime') + $interval - $now;
+            if ($wait > 0) {
+                // 被限流的请求不顺延等待窗口，翻页仍沿用原来的豁免。
+                throw new HttpResponseException(SearchResponse::create(429, lang('search_retry', [$wait]), $wait));
+            }
+            session('last_searchtime', $now);
         }
         if($GLOBALS['config']['app']['search_verify'] ==1 && $aj ==0){
             if(empty(session('search_verify'))){

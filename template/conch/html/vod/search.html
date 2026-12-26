@@ -28,31 +28,37 @@
                 <div class="hl-row-box clearfix">
                     <div class="hl-col-xs-12 hl-col-md-70w hl-col-lg-9">
                         <div class="hl-rb-search hl-marg-right50 clearfix">
-                            {maccms:vod num="12" paging="yes" half="3" pageurl="vod/search" type="current" order="desc" by="time"}{/maccms:vod}
+                            {php}
+                            $results = model('Vod')->listCacheData([
+                                'num' => 12, 'paging' => 'yes', 'half' => 3, 'pageurl' => 'vod/search',
+                                'type' => 'current', 'order' => 'desc', 'by' => 'time',
+                            ]);
+                            $__PAGING__ = mac_page_param($results['total'], $results['limit'], $results['page'], $results['pageurl'], $results['half']);
+                            {/php}
                             <div class="hl-rb-head hl-head-page clearfix">
                                 {if$conch['theme']['search']['select']==1}
                                 <div class="hl-rb-title hl-site-tabs hl-site-tits hl-text-site">
-                                    {if in_array(a, explode(',',$conch['theme']['search']['filter']))}
+                                    {if in_array('a', explode(',',$conch['theme']['search']['filter']))}
                                     <a class="active" href="javascript:void(0)">视频</a>{/if}
-                                    {if in_array(b, explode(',',$conch['theme']['search']['filter']))}
+                                    {if in_array('b', explode(',',$conch['theme']['search']['filter']))}
                                     <a href="{:mac_url('art/search',['wd'=>$param.wd])}">文章</a>{/if}
-                                    {if in_array(c, explode(',',$conch['theme']['search']['filter']))}
+                                    {if in_array('c', explode(',',$conch['theme']['search']['filter']))}
                                     <a href="{:mac_url('actor/search',['wd'=>$param.wd])}">明星</a>{/if}
                                 </div>
                                 {else}
                                 <h3 class="hl-rb-title hl-site-tits">搜索结果</h3>
                                 {/if}
                                 {include file="widget/page-sm"}
-                                <span class="hl-rb-total hl-text-muted">与“<em class="hl-text-conch">{$param.wd}{$param.actor}{$param.director}{$param.area}{$param.lang}{$param.year}{$param.class}</em>”相关的共<em class="hl-total"></em>个搜索结果</span>
+                                <span class="hl-rb-total hl-text-muted">与“<em class="hl-text-conch">{$param.wd}{$param.actor}{$param.director}{$param.area}{$param.lang}{$param.year}{$param.class}</em>”相关的共<em class="hl-total">{$__PAGING__.record_total}</em>个搜索结果</span>
                             </div>
                             <div class="row">
                                 <div class="hl-list-wrap">
                                     <ul class="hl-one-list hl-theme-by362695000 clearfix">
-                                    {maccms:vod num="12" paging="yes" half="3" pageurl="vod/search" type="current" order="desc" by="time"}
+                                    {volist name="results.list" id="vo" key="key"}
                                         <li class="hl-list-item{if in_array($vo.type_id, explode(',',$conch['theme']['svideo']['id']))} hl-wide-item{/if} hl-col-xs-12">
                                         {include file="widget/vod-item-one"}
                                         </li>
-                                    {/maccms:vod}
+                                    {/volist}
                                     </ul>
                                     {include file="widget/page"}
                                     {empty name="$__PAGING__.record_total"}
@@ -88,9 +94,6 @@
             </div>
         </div> 
     </div>
-    <script type="text/javascript">
-        $('.hl-total').html('{$__PAGING__.record_total}');
-    </script>
 </div>   
 {include file="public/foot"}
 </body>

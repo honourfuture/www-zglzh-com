@@ -21,9 +21,8 @@ class All extends Controller
 
     private function pageCacheKey($tpl)
     {
-        if (in_array($tpl, ['index/index', 'actor/detail', 'vod/show', 'vod/play', 'vod/player'], true)) {
-            $tpl .= '_20261202';
-        }
+        // The common header and footer changed across all Conch pages.
+        $tpl .= '_20261226';
         return $_SERVER['HTTP_HOST'] . '_' . MAC_MOB . '_' . $GLOBALS['config']['app']['cache_flag']
             . '_' . $tpl . '_' . http_build_query(mac_param_url());
     }

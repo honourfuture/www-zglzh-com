@@ -13,6 +13,4 @@ iis7.x   下使用web.config
 apache下使用 .htaccess  
 (编辑.htaccess文件，把 RewriteBase /maccms10 修改为你苹果CMS所在目录)
 
-nginx 下使用 maccms.conf
-(使用vps或者服务器的可以在你的主机的conf里 用 include xxxxx.conf   也就是包含下伪静态规则文件
-如果用的是虚拟主机版的nginx 就找你的主机商给你添加规则就行，你把规则发给他。)
+Nginx 使用仓库根目录 nginx.htaccess 中的规则，按 docs/CHANGELOG.md 的上线步骤合并到站点 server 配置。

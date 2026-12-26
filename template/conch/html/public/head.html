@@ -50,7 +50,7 @@
                         <a href="{$conch['nav']['aid']['link-7']}" title="{$conch['nav']['aid']['title-7']|mac_default='排行'}"><i class="iconfont hl-icon-paihang"></i></a>
                     </li>
                     {/if}
-                    {if in_array(f, explode(',',$conch['nav']['top']['PC']))||in_array(f, explode(',',$conch['nav']['top']['mobile']))}
+                    {if trim($conch['nav']['top']['custom']['link']) !== '' && (in_array('f', explode(',',$conch['nav']['top']['PC'])) || in_array('f', explode(',',$conch['nav']['top']['mobile'])))}
                     <li class="hl-list-font{if strpos($conch['nav']['top']['PC'],'f')===false} hl-hide-sm{/if}{if strpos($conch['nav']['top']['mobile'],'f')===false} hl-hidden-xs{/if}">
                         <a href="{$conch['nav']['top']['custom']['link']}" title="{$conch['nav']['top']['custom']['title']}" target="_blank"><i class="iconfont {$conch['nav']['top']['custom']['code']}"></i></a>
                     </li>
@@ -105,7 +105,7 @@
                             {/if}
                         </li>
                         {/if}
-                        {if$conch['nav']['custom']['PC-1']==1}
+                        {if $conch['nav']['custom']['PC-1']==1 && trim($conch['nav']['custom']['link-1']) !== ''}
                         <li class="hl-nav-item hl-slide-swiper">
                             <a href="{$conch['nav']['custom']['link-1']}">{$conch['nav']['custom']['title-1']}</a>
                         </li>
@@ -117,7 +117,7 @@
                         </li>
                         {/maccms:type}
                         {/if}
-                        {if$conch['nav']['custom']['PC-2']==1}
+                        {if $conch['nav']['custom']['PC-2']==1 && trim($conch['nav']['custom']['link-2']) !== ''}
                         <li class="hl-nav-item hl-slide-swiper">
                             <a href="{$conch['nav']['custom']['link-2']}">{$conch['nav']['custom']['title-2']}</a>
                         </li>
@@ -152,7 +152,7 @@
                             <a href="{$conch['nav']['aid']['link-7']|mac_default=mac_url('label/rank')}"{if$maccms.aid eq 7} class="hl-text-conch active"{/if}>{$conch['nav']['aid']['title-7']|mac_default='排行'}</a>
                         </li>
                         {/if}
-                        {if$conch['nav']['custom']['PC-3']==1}
+                        {if $conch['nav']['custom']['PC-3']==1 && trim($conch['nav']['custom']['link-3']) !== ''}
                         <li class="hl-nav-item hl-slide-swiper">
                             <a href="{$conch['nav']['custom']['link-3']}">{$conch['nav']['custom']['title-3']}</a>
                         </li>

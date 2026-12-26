@@ -30,8 +30,10 @@ class Make extends Base
         if(empty($htmlfile) || empty($htmlpath) || empty($templateFile)){
             return false;
         }
-        $content    =   $this->label_fetch($templateFile);
         $htmlfile = reset_html_filename($htmlfile);
+        // Use the public output path, never the URL of the admin generation request.
+        $this->assign('canonicalUrl', mac_canonical_url(MAC_PATH . substr($htmlfile, 2)));
+        $content    =   $this->label_fetch($templateFile);
         $dir   =  dirname($htmlfile);
         if(!is_dir($dir)){
             mkdir($dir,0777,true);

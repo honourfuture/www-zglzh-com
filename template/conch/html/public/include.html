@@ -1,3 +1,4 @@
+<link rel="canonical" href="{:htmlspecialchars(isset($canonicalUrl) ? $canonicalUrl : mac_canonical_url(), ENT_QUOTES, 'UTF-8')}">
 <link rel="apple-touch-icon-precomposed" sizes="180x180" href="{$conch['theme']['logo']['webapp']|mac_default=substr($maccms['path_tpl'], strlen($maccms['path'])).'asset/img/ios_fav.png'|mac_url_img}">
 <link rel="shortcut icon" href="{$conch['theme']['logo']['icon']|mac_default=substr($maccms['path_tpl'], strlen($maccms['path'])).'asset/img/favicon.png'|mac_url_img}" type="image/x-icon"/>
 <link rel="stylesheet" type="text/css" href="{$maccms.path_tpl}asset/css/style.css?v={$version}">

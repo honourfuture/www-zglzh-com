@@ -1,5 +1,57 @@
 # 修改记录
 
+## 2026-12-26 · 收紧后台入口，修复搜索并发、海螺公共模板和排行榜
+
+### 代码改动与排查结论
+
+- **后台入口**　删除根目录 `admin.php`，保留 `zglzh-backend.php`。安装完成跳转使用新入口，海螺快捷菜单改用相对后台路由 `conch/theme`。部署脚本拒绝仍含默认入口的发布版本，更新后检查是否有残留文件。原 `说明文档/` 归入 `docs/说明文档/`，移除旧 Nginx 示例，统一维护根目录 [nginx.htaccess](../nginx.htaccess)。文档仍在站点目录内，必须同步启用下方访问限制。
+- **搜索并发**　当 `vod_search_optimise` 包含 `frontend` 时，同一关键词、同一字段的请求可能同时查不到缓存，再分别插入同一 `search_key`。测试库复现 MySQL 1062，错误页按 LF 计正好 7,240 B。改为原子插入或累加命中数，保留采集追加的影片。海螺搜索页的分页和结果列表共用一次查询。并发冷编译还复现过残缺的 200 页面，ThinkPHP 现在先写同目录临时文件，再原子替换编译模板。Windows 文件占用时只复用通过依赖和时效检查的缓存。
+- **响应码**　原 `search_timespan` 按会话检查首页搜索，无法解释多个独立会话同时报错。现在超频返回 429 和剩余 `Retry-After`，拒绝请求不重置等待时间，翻页仍放行。关闭搜索返回 403。视频搜索及其 AJAX 请求在控制器初始化或查询、渲染时发生未处理的服务异常，返回 503 和 `Retry-After: 30`。错误响应不缓存，普通请求显示独立提示页，AJAX 返回 JSON。新增 PHP 日志 `[vodsearch]` 记录异常类型、错误码、文件和行号。
+- **关键词**　原初始化逻辑将空配置强制设为 10 个字符，`Maria Rosaria Russo` 因此变成 `Maria Rosa`。现在 `search_len` 留空或非正数时，`wd/name/actor/director` 默认 64 个 UTF-8 字符，其余原受限字段维持 10 个。后台设置的正整数仍优先，简繁体说明已同步。
+- **规范网址与资源**　公共头部统一输出 `https://www.zglzh.com` 下的[绝对规范网址](https://developers.google.com/search/docs/crawling-indexing/consolidate-duplicate-urls)，保留路径中的分类、页码、集数和榜单有效 `tid`，去掉跟踪参数。生成静态页使用公开输出路径，桌面与 WAP 首页均指向 `/`。原主题缺少 `info.ini`，改以五个核心 CSS/JS 中最新的文件修改时间作为版本号。根目录 `favicon.ico` 从现有 PNG 转换，含 16、32、48、64、128 像素五档。`robots.txt` 对通用爬虫禁止抓取 `/vodsearch/` 和 `/api.php/`，保留原单独禁抓规则和站点地图。[抓取规则](https://developers.google.com/search/docs/crawling-indexing/robots/intro)仅约束遵守规则的爬虫，访问控制仍由服务器执行。
+- **排行榜**　总榜、月榜、周榜共用模板，分类切换改为链接请求。每次只渲染当前榜单，保留主题配置的条数和降序排名。精简至 18 个查询字段，列表缓存按字段集合隔离，整页缓存沿用含 `tid` 的键。公共模板更新后统一更换页面缓存版本。
+- **封面与页脚**　核对时《枪神国语》图片返回 200，可解码为 270×345 JPEG。旧懒加载连续遇到横向离屏卡片后可能跳过可见项，也缺少失败处理。现用 `IntersectionObserver` 按可见性加载，旧浏览器直接加载，空地址、站点根地址、加载失败及 1×1 图使用主题 `load.gif`。修正详情背景、动态文章和历史记录的加载。两处版权文字均改为 `All rights reserved.`，隐藏未配置的自定义链接和空邮箱，保留统计代码。使用 `IE=edge` 并解除视口缩放限制。
+
+### 上线步骤（宝塔 / Nginx）
+
+1. **先备份并封闭旧入口。** 备份站点、私有配置、宝塔站点配置与伪静态文件到 Web 根目录外。编辑 `/www/server/panel/vhost/rewrite/www.zglzh.com.conf`，删除 `rewrite ^/admin.php(.*)$ /zglzh-backend.php?s=$1 last;`。将 [nginx.htaccess](../nginx.htaccess) 合并到该站点，保留现有 PHP 处理配置，不要重复定义 `location /`。在 `server` 级其他重写前添加下方规则，确保 PHP、静态扩展名和中文路径都被覆盖。Nginx 会先执行 [server 级重写指令](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html)。执行 `nginx -t` 通过再重载，先确认新入口登录和子路径可用。
+
+   ```nginx
+   if ($uri ~* ^/(admin\.php|AGENTS\.md|nginx\.htaccess|docs|scripts|说明文档)(/|$)) {
+       return 404;
+   }
+   ```
+
+2. **从站点根目录更新。** 执行下列命令。Git 移除受跟踪的默认入口。若线上 `admin.php` 有本地修改、未跟踪或由其他工具恢复，先核对并将需要保留的副本移出 Web 根目录，**删除线上 `admin.php`**，再重跑部署。若快捷菜单有本地定制，合并时将旧链接改为 `conch/theme`。确认宝塔规则已实际生效，仓库文件本身不会自动改写宝塔配置。
+
+   ```bash
+   (
+     set -eo pipefail
+     git fetch origin refs/heads/master:refs/remotes/origin/master
+     git show origin/master:scripts/adopt-production-master.sh | bash
+     test ! -e admin.php
+     test ! -L admin.php
+     test -f zglzh-backend.php
+     if [ -d runtime/temp ]; then
+       find runtime/temp -xdev -type f -name '*.php' -delete
+     fi
+   )
+   ```
+
+3. **核实搜索现场。** 仓库和 `1caa8b4` 快照均未开启前台搜索优化。须核对线上 `vod_search_optimise`、同秒请求的关键词和字段，并关联 Nginx、PHP-FPM 与 MySQL 日志里的 `SQLSTATE[23000]`、1062 及 `vod_search` 表。仅凭响应体大小不能锁定线上原因。若线上未开启该选项，继续查连接数、慢查询、锁等待及 `[vodsearch]` 日志。无需为本次修复启用此选项或执行 SQL。后台“搜索参数长度”若显式填了 10，请清空以采用分字段默认值。检查反向代理未将 429/503 缓存或替换为 500，遵守 `Retry-After`。
+4. **域名与分类。** 若确认 `mob_status=0` 且不再单独维护 M 站，从主站解绑移动域名，在有对应证书的 `m.zglzh.com` 独立 HTTP/HTTPS 站点设置 `return 301 https://www.zglzh.com$request_uri;`，验证路径和参数保留、无循环。苹果 CMS 后台将“爱情片”的英文别名改成 `aiqingpian`，刷新分类缓存，检查 `/vodtype/aiqingpian.html`。为已收录的旧中文分类地址及分页设置对应 301。
+5. **刷新页面。** 在后台重新生成首页、WAP 首页、地图和已静态化的内容页及标签页，刷新对应 CDN 缓存。榜单的 CDN / 反代缓存键要区分 `tid`，如使用静态标签页，需支持 `/index.php/label/rank.html?tid=1` 这类动态分类链接。若希望优先命中静态首页，先确认移动端无需 PHP 分流、采集后会重新生成首页并刷新缓存，再设置 `index index.html index.php index.htm;`。所有站点配置改动均须检查配置并重载。无需清空整个 Redis。
+6. **定时采集。** 对照宝塔 WAF 命中记录、访问日志和任务执行时间，核实空 User-Agent 请求 `/api.php/timming/index` 的 444 原因。给原定时请求加上可识别的 UA，例如 `curl -fsS -A 'Zglzh-Scheduler/1.0' 'https://www.zglzh.com/api.php/timming/index'`，保留现有任务参数。也可改用已验证的本机 CLI 调用，或仅对该路径和固定任务来源 IP 放行。检查任务实际运行时间及采集结果，避免重复触发。
+7. **验收。** 确认旧入口及子路径、内部文件、文档和脚本均返回 404，后台可登录，`/favicon.ico` 返回 200。抽查带跟踪参数的首页、分类第 2 页、播放页及榜单分类的唯一 canonical，测试长人名、限流和翻页，检查“荧幕热星”切换及失效图片占位。对比线上同条件下的未压缩响应字节数和耗时，观察搜索 5xx、429 与数据库负载。
+
+### 验证结果
+
+- 本地 PHP 7.0、7.4 语法检查及 `php scripts/check-search.php`、`php scripts/check-search.php --mysql` 通过。后者通过 `MACCMS_DB_*` 指定本地 MySQL 测试库，使用连接级临时表。离线测试有意触发一次 `[vodsearch] RuntimeException` 验证降级。
+- PHP 7.4 CGI 与独立 MySQL 5.7 测试库模拟插入重叠。旧版 4 个不同 IP 同词冷查有 3 个 500。修复后 5 轮各 6 次冷查、6 次热查，60 次均为完整 200，每轮缓存仅 1 行，命中数从 6 累加到 12。关闭优化时 4 个并发请求正常。另验同会话和 AJAX 超频 429、翻页 200、关闭搜索 403、数据库断开和表不存在 503，降级正文无 SQL 或凭据。
+- 在有影片数据的本地动态站点运行 `php scripts/check-rank.php http://127.0.0.1:端口`。PHP 7.4、MySQL 5.7 站点副本关闭页面和数据缓存，预热两次后新旧交替各测 7 次，总榜从 250 条降到每次 50 条，未压缩 HTML 从 688,254 B 降至 149,332 B（约 78%），总耗时中位数从 268 ms 降至 131 ms。三榜 15 组共 750 个影片链接、人气值和顺序一致。验证了分类回退、缓存开关、字段隔离及静态模式分类链接。这些数据仅代表本地对照。
+- 实际渲染移动域名下的首页、详情、分类分页、中文路径、播放和榜单页，检查版本号、空链接、版权及 canonical。隔离生成桌面首页、WAP 首页、地图和榜单，分别验证空白邮箱、有联系方式和统计脚本。Chrome 复现旧版连续 22 个横向离屏项后漏加载，验证新版切换、轮播、历史记录、动态文章、空地址、404、非图片和 1×1 图。`node --check` 通过。
+- 隔离 Nginx 配置通过 `nginx -t`，HTTP 验证拦截、首页优先级、入口与 API 的重写目标、M 站 301 和图标字节，五档图标均可解码。两个独立 Git 仓库验证了生产快照首切、既有 master 快进、重复部署和残留入口报错，原私有配置、生成首页及统计脚本保留。未修改生产宝塔、后台数据或线上定时任务。
+
 ## 2026-12-02 · 数据库凭据改为站点私有配置
 
 应用和安装器通过 `application/database.php` 读取数据库配置。仓库只提供加载器及空凭据样例。已有安装可把原有完整配置保存在 `application/database.local.php`，该文件受 Git 忽略。新站也可以复制 [database.example.php](../application/database.example.php) 为同目录下的 `database.local.php` 并填写连接信息。请按 PHP 工作进程的身份限制文件读取权限。

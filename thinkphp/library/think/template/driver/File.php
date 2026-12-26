@@ -27,12 +27,37 @@ class File
     {
         // 检测模板目录
         $dir = dirname($cacheFile);
-        if (!is_dir($dir)) {
-            mkdir($dir, 0755, true);
-        }
-        // 生成模板缓存文件
-        if (false === file_put_contents($cacheFile, $content)) {
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
             throw new Exception('cache write error:' . $cacheFile, 11602);
+        }
+        // 同目录原子替换，避免冷启动时另一个请求 include 尚未写完的编译模板。
+        // 临时文件保持 PHP 后缀和普通新文件的 umask，不把源码作为静态文本暴露。
+        $pending = $dir . DIRECTORY_SEPARATOR . uniqid('.tpl-', true) . '.php';
+        $handle = @fopen($pending, 'xb');
+        if (!$handle) {
+            throw new Exception('cache write error:' . $cacheFile, 11602);
+        }
+        try {
+            if (fwrite($handle, $content) !== strlen($content) || !fclose($handle)) {
+                throw new Exception('cache write error:' . $cacheFile, 11602);
+            }
+            if (DIRECTORY_SEPARATOR === '/' && is_file($cacheFile)) {
+                $mode = fileperms($cacheFile);
+                if ($mode === false || !chmod($pending, $mode & 0777)) {
+                    throw new Exception('cache write error:' . $cacheFile, 11602);
+                }
+            }
+            if (!@rename($pending, $cacheFile)) {
+                throw new Exception('cache write error:' . $cacheFile, 11602);
+            }
+            $pending = null;
+        } finally {
+            if (is_resource($handle)) {
+                fclose($handle);
+            }
+            if ($pending !== null) {
+                @unlink($pending);
+            }
         }
     }
 

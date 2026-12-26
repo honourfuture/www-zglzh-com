@@ -345,7 +345,14 @@ class Template
         // 添加安全代码及模板引用记录
         $content = '<?php if (!defined(\'THINK_PATH\')) exit(); /*' . serialize($this->includeFile) . '*/ ?>' . "\n" . $content;
         // 编译存储
-        $this->storage->write($cacheFile, $content);
+        try {
+            $this->storage->write($cacheFile, $content);
+        } catch (Exception $e) {
+            // Windows 无法替换其他请求正在 include 的文件，复用前重新验证依赖和有效期。
+            if (!IS_WIN || $e->getCode() != 11602 || !$this->checkCache($cacheFile)) {
+                throw $e;
+            }
+        }
         $this->includeFile = [];
         return;
     }

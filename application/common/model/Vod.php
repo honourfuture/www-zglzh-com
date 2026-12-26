@@ -580,13 +580,22 @@ class Vod extends Base {
             $where_cache['order'] = 'rnd';
         }
 
+        // 榜单只取列表和链接所需的字段，避免读出整段剧情、播放和下载地址。
+        $field = '*';
+        if (isset($lp['fields']) && $lp['fields'] === 'rank' && in_array($by, ['hits', 'hits_month', 'hits_week'], true)) {
+            $field = 'vod_id,vod_en,vod_time,type_id,type_id_1,vod_name,vod_pic,vod_sub,vod_actor,vod_score,'
+                . 'vod_serial,vod_total,vod_remarks,vod_year,vod_area,vod_class,vod_blurb,vod_' . $by;
+            // 同一排序和条数的普通列表仍需完整记录，不能共享结果缓存。
+            $where_cache['fields'] = $field;
+        }
+
         $cach_name = $GLOBALS['config']['app']['cache_flag']. '_' .md5('vod_listcache_'.http_build_query($where_cache).'_'.$order.'_'.$page.'_'.$num.'_'.$start.'_'.$pageurl);
         $res = Cache::get($cach_name);
         if(empty($cachetime)){
             $cachetime = $GLOBALS['config']['app']['cache_time'];
         }
         if($GLOBALS['config']['app']['cache_core']==0 || empty($res)) {
-            $res = $this->listData($where, $order, $page, $num, $start,'*',1, $totalshow, $bind);
+            $res = $this->listData($where, $order, $page, $num, $start,$field,1, $totalshow, $bind);
             if($GLOBALS['config']['app']['cache_core']==1) {
                 Cache::set($cach_name, $res, $cachetime);
             }
