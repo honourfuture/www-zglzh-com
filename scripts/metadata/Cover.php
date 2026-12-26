@@ -32,13 +32,14 @@ final class Cover
         return $data && self::format($data, $landscape) !== null;
     }
 
-    private static function format(string $data, bool $landscape): ?string
+    private static function format(string $data, bool $landscape, bool $poster = false): ?string
     {
-        if (strlen($data) < 12288 || strlen($data) > self::MAX_BYTES) {
+        if (strlen($data) < ($poster ? 4096 : 12288) || strlen($data) > self::MAX_BYTES) {
             return null;
         }
         $size = @getimagesizefromstring($data);
-        if (!$size || ($landscape && $size[0] <= $size[1]) || min($size[0], $size[1]) < 360 || max($size[0], $size[1]) < 600
+        if (!$size || ($landscape && $size[0] <= $size[1]) || min($size[0], $size[1]) < ($poster ? 160 : 360)
+            || max($size[0], $size[1]) < ($poster ? 240 : 600)
             || max($size[0], $size[1]) > min($size[0], $size[1]) * 2.5 || $size[0] * $size[1] > 8000000) {
             return null;
         }
@@ -72,19 +73,36 @@ final class Cover
         if (!$extension) {
             throw new RuntimeException('TMDB 横图格式、完整性、尺寸或画质不合格');
         }
+        return self::save($data, $extension, 'tmdb-', $dry);
+    }
+
+    // 资源站海报通常小于横图。只下载显式许可的图床，即使上游传入 http 也只尝试 HTTPS。
+    public static function poster(string $url, array $hosts): string
+    {
+        if (preg_match('/[\x00-\x20\x7f\\\\#]/', $url)
+            || !preg_match('~^https?://([a-z0-9.-]+\.[a-z]{2,})(/.*)$~iD', $url, $parts)) {
+            return '';
+        }
+        $data = self::remote(strtolower($parts[1]), $parts[2], $hosts);
+        $extension = self::format($data, false, true);
+        return $extension ? self::save($data, $extension, 'poster-', false) : '';
+    }
+
+    private static function save(string $data, string $extension, string $prefix, bool $dry): string
+    {
         $dir = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'upload' . DIRECTORY_SEPARATOR . 'vod';
         if (realpath($dir) !== $dir || !is_dir($dir)) {
             throw new RuntimeException('请检查站内 upload/vod 目录，不允许符号链接');
         }
-        $name = 'tmdb-' . hash('sha256', $data) . '.' . $extension;
+        $name = $prefix . hash('sha256', $data) . '.' . $extension;
         $relative = 'upload/vod/' . $name;
         $file = $dir . DIRECTORY_SEPARATOR . $name;
         if (is_link($file)) {
-            throw new RuntimeException('不允许使用指向轮播文件的符号链接');
+            throw new RuntimeException('不允许使用指向图片文件的符号链接');
         }
         if (file_exists($file)) {
             if (!is_file($file) || @file_get_contents($file, false, null, 0, self::MAX_BYTES + 1) !== $data) {
-                throw new RuntimeException('轮播缓存文件冲突，请检查 upload/vod');
+                throw new RuntimeException('图片缓存文件冲突，请检查 upload/vod');
             }
             return $relative;
         }
@@ -95,15 +113,15 @@ final class Cover
             return $relative;
         }
         // 同目录独占创建，应用站点属主、组和公开读权限后再原子发布。CLI 默认 umask 为 0077。
-        $tmp = $dir . DIRECTORY_SEPARATOR . '.tmdb-' . bin2hex(random_bytes(12)) . '.tmp';
+        $tmp = $dir . DIRECTORY_SEPARATOR . '.' . $prefix . bin2hex(random_bytes(12)) . '.tmp';
         $handle = @fopen($tmp, 'xb');
         if (!$handle) {
-            throw new RuntimeException('无法创建轮播临时文件');
+            throw new RuntimeException('无法创建图片临时文件');
         }
         try {
             $written = @fwrite($handle, $data) === strlen($data) && @fflush($handle);
             if (!@fclose($handle) || !$written) {
-                throw new RuntimeException('写入轮播图片失败');
+                throw new RuntimeException('写入图片失败');
             }
             if (DIRECTORY_SEPARATOR === '/') {
                 $uid = fileowner($dir);
@@ -112,11 +130,11 @@ final class Cover
                     || (fileowner($tmp) !== $uid && (!function_exists('chown') || !@chown($tmp, $uid)))
                     || (filegroup($tmp) !== $gid && (!function_exists('chgrp') || !@chgrp($tmp, $gid)))
                     || !function_exists('chmod') || !@chmod($tmp, 0644)) {
-                    throw new RuntimeException('无法按 upload/vod 属主、组及 0644 权限保存轮播图');
+                    throw new RuntimeException('无法按 upload/vod 属主、组及 0644 权限保存图片');
                 }
             }
             if (!@rename($tmp, $file)) {
-                throw new RuntimeException('发布轮播图片失败');
+                throw new RuntimeException('发布图片失败');
             }
         } finally {
             if (is_resource($handle)) {
@@ -142,9 +160,9 @@ final class Cover
                 '192.175.48', '198.51.100', '203.0.113'], true) && $ip !== '168.63.129.16';
     }
 
-    private static function remote(string $host, string $path): string
+    private static function remote(string $host, string $path, ?array $hosts = null): string
     {
-        $hosts = array_map('trim', explode(',', strtolower((string)getenv('RANK_IMAGE_HOSTS'))));
+        $hosts = $hosts ?? array_map('trim', explode(',', strtolower((string)getenv('RANK_IMAGE_HOSTS'))));
         if (!in_array($host, $hosts, true) || !filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
             return '';
         }

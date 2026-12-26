@@ -5,7 +5,7 @@ use RuntimeException;
 
 final class LongtailRefresh
 {
-    public static function refresh(): array
+    public static function refresh(?callable $selectKeys = null, bool $rebuild = true): array
     {
         $root = dirname(__DIR__, 2);
         $config = require $root . '/application/extra/maccms.php';
@@ -22,16 +22,16 @@ final class LongtailRefresh
                 }
             }
             $framework = require $root . '/application/config.php';
-            $deleted = self::clearRedis($config['app'], $framework['cache']);
+            $deleted = self::clearRedis($config['app'], $framework['cache'], $selectKeys);
         }
-        $static = (int)$config['view']['index'] === 2;
+        $static = $rebuild && (int)$config['view']['index'] === 2;
         if ($static) {
             self::rebuild($root . '/index.html');
         }
         return ['redis_deleted'=>$deleted, 'index_rebuilt'=>$static];
     }
 
-    private static function clearRedis(array $app, array $cache): int
+    private static function clearRedis(array $app, array $cache, ?callable $selectKeys): int
     {
         if (!extension_loaded('redis')) {
             throw new RuntimeException('请启用 PHP CLI 的 redis 扩展');
@@ -44,10 +44,10 @@ final class LongtailRefresh
             || (!empty($cache['select']) && !$redis->select((int)$cache['select']))) {
             throw new RuntimeException('Redis 连接、认证或选库失败');
         }
-        return self::purge($redis, (string)($app['cache_flag'] ?? ''), $cache['prefix'] ?? '');
+        return self::purge($redis, (string)($app['cache_flag'] ?? ''), $cache['prefix'] ?? '', $selectKeys);
     }
 
-    public static function purge($redis, string $flag, string $prefix): int
+    public static function purge($redis, string $flag, string $prefix, ?callable $selectKeys = null): int
     {
         if (!preg_match('/^[a-zA-Z0-9_.-]+$/D', $flag)) {
             throw new RuntimeException('cache_flag 为空或包含非法字符，拒绝清缓存');
@@ -66,7 +66,8 @@ final class LongtailRefresh
                 throw new RuntimeException('Redis SCAN 失败');
             }
             $cursor = (string)$page[0];
-            foreach (array_chunk(preg_grep($pattern, $page[1]), 100) as $keys) {
+            $matches = $selectKeys ? $selectKeys($page[1], $flag, $prefix) : preg_grep($pattern, $page[1]);
+            foreach (array_chunk($matches, 100) as $keys) {
                 $count = $redis->rawCommand('DEL', ...$keys);
                 if (!is_int($count)) {
                     throw new RuntimeException('Redis DEL 失败');

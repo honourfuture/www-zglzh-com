@@ -11,7 +11,7 @@ require_once dirname(__DIR__) . '/metadata/Cover.php';
 
 // 仅在本测试进程的命名空间内替换 DNS、网络，不连接外部图床。
 function gethostbynamel($host) { return $GLOBALS['ips']; }
-function curl_init($url) { ++$GLOBALS['requests']; return $url; }
+function curl_init($url) { ++$GLOBALS['requests']; $GLOBALS['coverUrl'] = $url; return $url; }
 function curl_setopt_array($handle, $options) { $GLOBALS['options'] = $options; return true; }
 function curl_exec($handle) {
     $payload = $GLOBALS['payload'];
@@ -93,6 +93,15 @@ try {
         || $options[CURLOPT_FOLLOWLOCATION] || !$options[CURLOPT_SSL_VERIFYPEER] || $options[CURLOPT_SSL_VERIFYHOST] !== 2) {
         throw new \RuntimeException('未正确锁定图床网络请求');
     }
+    $expected = 'upload/vod/poster-' . hash('sha256', $payload) . '.png';
+    $poster = $root . '/' . $expected;
+    $existed = file_exists($poster);
+    if (Cover::poster($url, ['other.example']) !== ''
+        || Cover::poster('http://img.example/cover.png', ['img.example']) !== $expected
+        || $coverUrl !== $url || file_get_contents($poster) !== $payload) {
+        throw new \RuntimeException('海报白名单、HTTPS 或本地化写入失败');
+    }
+    ++$checked;
     $info[CURLINFO_RESPONSE_CODE] = 302;
     checkCover($url, false);
     $info[CURLINFO_RESPONSE_CODE] = 200;
@@ -105,5 +114,8 @@ try {
 } finally {
     if (is_file($path)) {
         unlink($path);
+    }
+    if (isset($poster, $existed) && !$existed && is_file($poster)) {
+        unlink($poster);
     }
 }

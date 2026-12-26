@@ -12,15 +12,22 @@ class Timming extends Base
     public function index()
     {
         $param = input('get.','','trim,urldecode');
-        $name = $param['name'];
-        if(empty($name)){
-            //return $this->error('参数错误!');
-        }
+        $name = $param['name'] ?? '';
+        $cliCollect = empty($name) && is_file(RUNTIME_PATH . 'collect-sources.cli');
 
         $list = config('timming');
         foreach($list as $k=>$v){
             if(!empty($name) && $v['name'] !=$name){
                 continue;
+            }
+            // CLI 接管后，访客轮询跳过四站视频任务，保留原运行时间和按名称调用的入口。
+            if ($cliCollect && ($v['file'] ?? '') === 'collect' && is_string($v['param'] ?? null)) {
+                parse_str($v['param'], $task);
+                // 与 admin/Collect::api 一致，旧任务缺省 mid 时也采视频。
+                if (in_array($task['mid'] ?? '', ['', '1'], true)
+                    && in_array($task['cjflag'] ?? '', ['baofengzy', 'feifanzy', 'lzizy', 'guangsuzy'], true)) {
+                    continue;
+                }
             }
 
             if(!empty($v['runtime'])) { $oldweek= date('w',$v['runtime']); $oldhours= date('H',$v['runtime']); }

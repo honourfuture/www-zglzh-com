@@ -26,11 +26,17 @@ final class CurrentMovies
     private function movieTypes(): array
     {
         $s = $this->store;
-        $root = getenv('LONGTAIL_MOVIE_TYPE_ID');
         $types = $s->db->query("SELECT type_id,type_pid,type_name FROM $s->type WHERE type_mid=1 AND type_status=1")->fetchAll();
+        return self::movieTypeIds($types);
+    }
+
+    // 采集健康检查与长尾词共用同一套已启用视频分类口径。
+    public static function movieTypeIds(array $types): array
+    {
+        $root = getenv('LONGTAIL_MOVIE_TYPE_ID');
         $ids = [];
         foreach ($types as $type) {
-            if (!$type['type_pid'] && ($root !== false && $root !== '' ? $type['type_id'] === $root : $type['type_name'] === '电影')) {
+            if (!$type['type_pid'] && ($root !== false && $root !== '' ? (string)$type['type_id'] === $root : $type['type_name'] === '电影')) {
                 $ids[] = (int)$type['type_id'];
             }
         }

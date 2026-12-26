@@ -390,11 +390,14 @@ class Collect extends Base {
      * @param string $flag
      * @return array
      */
-    private function syncImages($pic_status, $pic_url, $flag = 'vod')
+    private function syncImages($pic_status, $pic_url, $flag = 'vod', ?callable $cover = null)
     {
         $img_url_downloaded = $pic_url;
         $des = '';
         if ($pic_status == 1) {
+            if ($cover) {
+                return ['pic' => $cover($pic_url), 'msg' => ''];
+            }
             $config = (array)config('maccms.upload');
             $img_url_downloaded = model('Image')->down_load($pic_url, $config, $flag);
             if ($img_url_downloaded == $pic_url) {
@@ -436,7 +439,8 @@ class Collect extends Base {
         return $match;
     }
 
-    public function vod_data($param,$data,$show=1)
+    // 独立采集器按条调用 show=0。回调和分类快照独立于 Web 请求参数，旧入口保持原行为。
+    public function vod_data($param,$data,$show=1,array $hooks=[])
     {
         if($show==1) {
             mac_echo('[' . __FUNCTION__ . '] ' . lang('model/collect/data_tip1', [$data['page']['page'],$data['page']['pagecount'],$data['page']['url']]));
@@ -453,7 +457,7 @@ class Collect extends Base {
         $vod_search_enabled = $vod_search->isCollectEnabled();
         $vs_max_id_count = $vod_search->maxIdCount;
 
-        $type_list = model('Type')->getCache('type_list');
+        $type_list = $hooks['types'] ?? model('Type')->getCache('type_list');
         $filter_arr = explode(',',$config['filter']);
         $filter_arr = array_filter($filter_arr);
         $pse_rnd = explode('#',$config['words']);
@@ -738,12 +742,15 @@ class Collect extends Base {
                             $v['vod_down_server'] = (string)join('$$$', (array)$collect_filter['down'][$param['filter']]['cj_down_server_arr']);
                             $v['vod_down_note'] = (string)join('$$$', (array)$collect_filter['down'][$param['filter']]['cj_down_note_arr']);
                         }
-                        $tmp = $this->syncImages($config_sync_pic,  $v['vod_pic'], 'vod');
+                        $tmp = $this->syncImages($config_sync_pic, $v['vod_pic'], 'vod', $hooks['cover'] ?? null);
                         $v['vod_pic'] = (string)$tmp['pic'];
                         $msg = $tmp['msg'];
                         $v = VodValidate::formatDataBeforeDb($v);
                         $vod_id = model('Vod')->insert($v, false, true);
                         if ($vod_id > 0) {
+                            if (isset($hooks['onChange'])) {
+                                $hooks['onChange']((int)$vod_id, 'inserted');
+                            }
                             $vod_search_enabled && $vod_search->checkAndUpdateTopResults(['vod_id' => $vod_id] + $v, true);
                             $color = 'green';
                             $des = lang('model/collect/add_ok');
@@ -922,8 +929,9 @@ class Collect extends Base {
                             $update['vod_remarks'] = $v['vod_remarks'];
                         }
                         // 旧配置中的 e/f/g/h/i/k/r 已停用。二次采集不可覆盖导演、主演、年份、地区、语言和简介。
-                        if (strpos(',' . $config['uprule'], 'j')!==false && (substr($info["vod_pic"], 0, 4) == "http" || empty($info['vod_pic']) ) && $v['vod_pic']!=$info['vod_pic'] ) {
-                            $tmp = $this->syncImages($config_sync_pic, $v['vod_pic'],'vod');
+                        if (strpos(',' . $config['uprule'], 'j')!==false && (substr($info["vod_pic"], 0, 4) == "http" || empty($info['vod_pic']) ) && $v['vod_pic']!=$info['vod_pic']
+                            && (!isset($hooks['cover']) || $v['vod_pic'] !== '')) {
+                            $tmp = $this->syncImages($config_sync_pic, $v['vod_pic'], 'vod', $hooks['cover'] ?? null);
                             $update['vod_pic'] = (string)$tmp['pic'];
                             $msg =$tmp['msg'];
                         }
@@ -963,15 +971,27 @@ class Collect extends Base {
                             $update['vod_plot_detail'] = $v['vod_plot_detail'];
                         }
 
+                        if ($update && isset($hooks['onChange'])) {
+                            // 分类合并或集数取最大值后可能与原值相同，避免重复补采刷新 vod_time。
+                            $update = array_diff_assoc($update, $info->toArray());
+                        }
                         if(count($update)>0){
                             $update['vod_time'] = time();
                             $where = [];
                             $where['vod_id'] = $info['vod_id'];
+                            if (isset($hooks['onChange'])) {
+                                // 等待图床时后台可能加锁，旧 Web 任务也可能刚补过另一条线路。
+                                $where['vod_lock'] = 0;
+                                $where['vod_name'] = $info['vod_name'];
+                                foreach (array_keys($update) as $field) {
+                                    $where[$field] = ['eq', $info[$field]];
+                                }
+                            }
                             $update = VodValidate::formatDataBeforeDb($update);
                             $res = model('Vod')->where($where)->update($update);
                             $color = 'green';
-                            if ($res === false) {
-
+                            if ($res > 0 && isset($hooks['onChange'])) {
+                                $hooks['onChange']((int)$info['vod_id'], 'updated');
                             }
                         }
                         else{

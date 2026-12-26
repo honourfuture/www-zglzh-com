@@ -13,6 +13,7 @@ final class Store
         'ranking' => ['vod_hits_week', 'vod_hits_month', 'vod_level', 'vod_pic_slide'],
         'rating' => ['tmdb_score'],
         'heat' => ['rank_week', 'rank_popular'],
+        'domains' => ['vod_play_url', 'vod_pic', 'vod_down_url'],
     ];
     private const EMPTY_SIGNAL = ['tmdb_score' => '0.0', 'rank_week' => '0', 'rank_popular' => '0'];
 
@@ -28,9 +29,11 @@ final class Store
     public $reviews = 0;
     public $conflicts = 0;
     public $audit;
+    private $purpose;
 
-    public function __construct(array $config, bool $dry, string $batch, bool $inlinePreview = false)
+    public function __construct(array $config, bool $dry, string $batch, bool $inlinePreview = false, string $purpose = 'metadata')
     {
+        $this->purpose = $purpose;
         $prefix = $config['prefix'];
         if (!preg_match('/^[a-zA-Z0-9_]*$/D', $prefix) || !preg_match('/^[a-zA-Z0-9_-]+$/D', $config['database'])) {
             throw new RuntimeException('请检查站点数据库名称和表前缀');
@@ -54,7 +57,7 @@ final class Store
         }
         $key = sha1($database . '/' . $prefix);
         if (!$this->db->query("SELECT GET_LOCK('vod_sync_$key',0)")->fetchColumn()) {
-            throw new RuntimeException('当前库已有校对、热榜、长尾词或回滚任务运行中');
+            throw new RuntimeException('当前库已有校对、热榜、长尾词、采集、域名替换或回滚任务运行中');
         }
         $this->db->query("SELECT vod_id FROM $this->vod LIMIT 0");
         // 热榜预览直接输出待审行，不创建任何目录。校对预览仍需在站外保存续跑断点。
@@ -71,6 +74,9 @@ final class Store
                 throw new RuntimeException('状态目录须可写且位于 Web 根目录以外');
             }
         }
+        if ($purpose === 'collect') {
+            return; // 采集复用站外目录与互斥锁，入库仍由 MacCMS 负责。
+        }
         if (!$dry) {
             $this->db->exec("CREATE TABLE IF NOT EXISTS $this->audit (
                 entry_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, batch_id VARCHAR(48) NOT NULL,
@@ -79,6 +85,11 @@ final class Store
                 state VARCHAR(12) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 KEY batch_entries (batch_id,entry_id), KEY vod_entries (vod_id,entry_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        }
+        if ($purpose === 'domains') {
+            return;
+        }
+        if (!$dry) {
             $this->db->exec("CREATE TABLE IF NOT EXISTS $this->signal (
                 signal_vod_id INT UNSIGNED PRIMARY KEY, tmdb_score DECIMAL(3,1) NOT NULL DEFAULT 0,
                 rank_week INT UNSIGNED NOT NULL DEFAULT 0, rank_popular INT UNSIGNED NOT NULL DEFAULT 0,
@@ -130,7 +141,8 @@ final class Store
 
     public function change(string $target, int $id, array $before, array $values, array $evidence = [], array $guard = []): bool
     {
-        if (!isset(self::FIELDS[$target]) || array_diff(array_keys($values), self::FIELDS[$target])
+        if (($target === 'domains') !== ($this->purpose === 'domains')
+            || !isset(self::FIELDS[$target]) || array_diff(array_keys($values), self::FIELDS[$target])
             || array_diff_key($values, $before) || $id < 1) {
             throw new RuntimeException('拒绝非白名单字段或缺少原值的更新');
         }
@@ -151,7 +163,9 @@ final class Store
             $evidence['vod_name'] = $guard['vod_name'];
         }
         if ($this->dry) {
-            echo self::json(['vod_id'=>$id, 'target'=>$target, 'before'=>$old, 'after'=>$after, 'evidence'=>$evidence]) . PHP_EOL;
+            if ($target !== 'domains') {
+                echo self::json(['vod_id'=>$id, 'target'=>$target, 'before'=>$old, 'after'=>$after, 'evidence'=>$evidence]) . PHP_EOL;
+            }
             $this->changes++;
             return true;
         }
@@ -210,12 +224,14 @@ final class Store
         return true;
     }
 
-    public function rollback(string $batch): void
+    public function rollback(string $batch, ?callable $onChange = null): void
     {
+        // 防止从域名工具回滚评分等其他批次，或绕开域名工具的缓存刷新。
+        $scope = $this->purpose === 'domains' ? "target='domains'" : "target<>'domains'";
         $last = PHP_INT_MAX;
         $found = false;
         do {
-            $read = $this->db->prepare("SELECT * FROM $this->audit WHERE batch_id=? AND entry_id<?
+            $read = $this->db->prepare("SELECT * FROM $this->audit WHERE batch_id=? AND $scope AND entry_id<?
                 AND state IN ('applied','prepared','undone') ORDER BY entry_id DESC LIMIT 100");
             $read->execute([$batch, $last]);
             $entries = $read->fetchAll();
@@ -254,6 +270,9 @@ final class Store
                     }
                     if (!$this->change($target, $id, $now, $old, ['undo'=>$last, 'original_batch'=>$batch], $guard)) {
                         continue;
+                    }
+                    if (!$this->dry && $onChange) {
+                        $onChange($id);
                     }
                 }
                 // 已还原的条目不可再次操作，即便后来另一批写入同一个值。

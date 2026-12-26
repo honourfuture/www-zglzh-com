@@ -1,0 +1,5 @@
+# BEGIN zglzh-sources
+12 * * * * /www/private/zglzh/run-collect-sources.sh --hours=3 >>/www/private/zglzh/collect.log
+47 3 * * 1 /www/private/zglzh/run-collect-sources.sh --hours=168 >>/www/private/zglzh/collect-week.log
+49 5 * * * /www/private/zglzh/run-replace-domains.sh --check-only >>/www/private/zglzh/domain-check.log
+# END zglzh-sources
