@@ -7,7 +7,9 @@ video { display: block; object-fit: contain; }
 .message { position: absolute; inset: 0 0 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
 #status { margin: 4px 16px; padding: 5px 12px; border-radius: 4px; background: rgb(10 13 17 / 82%); text-align: center; }
 #status:empty { display: none; }
-#retry { pointer-events: auto; background: #e2ecfa; color: #152438; border-radius: 4px; padding: 0 18px; }
+#line-notice { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 95%; margin: 0; padding: 6px 10px; background: rgb(10 13 17 / 82%); border-radius: 4px; pointer-events: none; }
+#retry, #line-picker { pointer-events: auto; background: #e2ecfa; color: #152438; border-radius: 4px; padding: 0 14px; }
+#line-picker { max-width: 42vw; margin-left: 4px; appearance: auto; }
 #controls { position: absolute; inset: auto 0 0; padding: 0 12px 2px; padding-bottom: max(2px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgb(0 0 0 / 85%) 36%, rgb(0 0 0 / 92%)); }
 .playing.idle #controls { opacity: 0; pointer-events: none; }
 .playing.idle #controls:focus-within { opacity: 1; pointer-events: auto; }

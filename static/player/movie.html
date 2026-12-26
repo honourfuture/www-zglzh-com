@@ -5,15 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; media-src https: http: blob:; connect-src https: http:; worker-src blob: 'self'; child-src blob:; object-src 'none'; base-uri 'none'">
     <title>影片播放器</title>
-    <link rel="stylesheet" href="movie.css">
-    <script src="movie.js?v=20261227-1" defer></script>
+    <link rel="stylesheet" href="movie.css?v=20261227-2">
+    <script src="movie.js?v=20261227-2" defer></script>
 </head>
 <body>
 <main id="player" aria-label="影片播放器">
     <video id="video" playsinline webkit-playsinline controls preload="metadata"></video>
+    <p id="line-notice" role="status" hidden></p>
     <div class="message">
         <p id="status" role="status"></p>
-        <button id="retry" hidden>重新加载</button>
+        <div>
+            <button id="retry" hidden>重新加载</button>
+            <select id="line-picker" aria-label="手动选线" hidden>
+                <option value="" disabled selected>手动选线</option>
+            </select>
+        </div>
     </div>
     <div id="controls" hidden>
         <input id="seek" type="range" min="0" max="0" value="0" step="any" aria-label="播放进度" disabled>

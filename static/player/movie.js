@@ -7,6 +7,8 @@
     const status = byId('status');
     const seek = byId('seek');
     const retry = byId('retry');
+    const picker = byId('line-picker');
+    const notice = byId('line-notice');
     const playButton = byId('toggle-play');
     const fullscreen = byId('fullscreen');
     let hls;
@@ -17,6 +19,8 @@
     let autoPlay;
     let source;
     let next;
+    let page = parent;
+    let switchLine;
 
     function httpUrl(value, base) {
         if (!value || typeof value !== 'string') return null;
@@ -28,18 +32,93 @@
         }
     }
 
+    // Accept only the CMS route for this film, with the exact expected line and episode.
+    function playPageUrl(value, id, sid, nid) {
+        if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(sid) || sid < 1 ||
+            !Number.isSafeInteger(nid) || nid < 1) return null;
+        const url = httpUrl(value, page.document.baseURI);
+        const path = '/player/' + id + '/index_' + sid + '_' + nid + '.html';
+        return url && url.href === location.origin + path ? url : null;
+    }
+
+    function prepareLines(config) {
+        const metadata = page.document.getElementById('movie-lines');
+        if (!metadata || page.location.origin !== location.origin) return;
+        const sid = Number(config.Sid);
+        const nid = Number(config.Nid);
+        const lines = new Map();
+        for (const item of JSON.parse(metadata.dataset.lines)) {
+            if (!item || item.nid !== nid || lines.has(item.sid)) continue;
+            const url = playPageUrl(item.href, config.Id, item.sid, nid);
+            if (url) lines.set(item.sid, { url, name: item.name });
+        }
+        if (!lines.has(sid) || lines.get(sid).url.pathname !== page.location.pathname) return;
+
+        for (const [key, line] of lines) {
+            if (key === sid) continue;
+            const option = document.createElement('option');
+            option.value = String(key);
+            option.textContent = line.name || '线路' + key;
+            picker.appendChild(option);
+        }
+        picker.addEventListener('change', () => {
+            const selected = Number(picker.value);
+            if (selected !== sid && lines.has(selected)) page.location.assign(lines.get(selected).url.href);
+        });
+
+        // Carry attempts across an automatic redirect only. A fresh visit starts a new chain.
+        const key = 'movie:line-switch';
+        const storage = window.sessionStorage;
+        const pending = storage.getItem(key);
+        storage.removeItem(key);
+        const last = pending && JSON.parse(pending);
+        const resumed = last && last.target === page.location.pathname &&
+            Date.now() < last.expires && Array.isArray(last.tried);
+        const tried = new Set(resumed ? last.tried : []);
+        tried.add(sid);
+        if (resumed) {
+            notice.textContent = '当前线路异常，已自动切换备用线路';
+            notice.hidden = false;
+            setTimeout(() => { notice.hidden = true; }, 3000);
+        }
+
+        // The CMS may sort lines by priority and omit disabled sids.
+        const order = Array.from(lines.keys());
+        const index = order.indexOf(sid);
+        const candidates = order.slice(index + 1).concat(order.slice(0, index));
+        return () => {
+            const target = candidates.find(value => !tried.has(value));
+            if (!target) return false;
+            const url = lines.get(target).url;
+            try {
+                const record = JSON.stringify({
+                    target: url.pathname, tried: Array.from(tried), expires: Date.now() + 120000
+                });
+                storage.setItem(key, record);
+                if (storage.getItem(key) !== record) return false;
+                status.textContent = '当前线路异常，正在切换备用线路…';
+                page.location.replace(url.href);
+                return true;
+            } catch (error) {
+                // Without a saved trail we cannot rule out an automatic redirect loop.
+                return false;
+            }
+        };
+    }
+
     // Only the CMS page that embeds this player supplies the media and episode URLs.
     try {
         const config = parent.MacPlayer;
         source = httpUrl(config.PlayUrl, parent.document.baseURI);
-        next = httpUrl(config.PlayLinkNext, parent.document.baseURI);
+        // Trial playback can add a second, same-site iframe around the player.
+        while (page !== page.parent && !page.document.getElementById('movie-lines')
+            && page.parent.location.origin === location.origin) {
+            page = page.parent;
+        }
+        next = playPageUrl(config.PlayLinkNext, config.Id, Number(config.Sid), Number(config.Nid) + 1);
+        switchLine = prepareLines(config);
     } catch (error) {
-        source = null;
-    }
-    if (!source) {
-        status.textContent = '没有可播放的地址，请返回影片页选择线路。';
-        video.controls = false;
-        return;
+        // Missing metadata or blocked session storage must not prevent ordinary playback.
     }
 
     function showControls() {
@@ -84,8 +163,10 @@
     function failed() {
         resetMedia();
         autoPlay = false;
+        if (switchLine && switchLine()) return;
         status.textContent = '这条线路暂时无法播放，请重试或切换线路。';
         retry.hidden = false;
+        picker.hidden = picker.options.length <= 1;
         showControls();
     }
 
@@ -103,7 +184,7 @@
         if (!hlsLibrary) {
             hlsLibrary = new Promise((resolve, reject) => {
                 const script = document.createElement('script');
-                script.src = 'dplayer/hls.min.js';
+                script.src = 'dplayer/hls.min.js?v=1.5.20';
                 script.onerror = () => {
                     hlsLibrary = null;
                     script.remove();
@@ -190,6 +271,8 @@
     function loadMedia() {
         autoPlay = true;
         retry.hidden = true;
+        picker.hidden = true;
+        if (!source) { failed(); return; }
         status.textContent = '正在加载影片…';
         // These CMS routes serve HLS, including signed URLs with no filename extension.
         const isFile = /\.(mp4|webm|m4v|og[gv])$/i.test(source.pathname);
@@ -214,20 +297,12 @@
     }
 
     function nextEpisode() {
-        if (!next || next.origin !== location.origin) return;
-        // Trial playback can add a second, same-site iframe around the player.
-        let page = parent;
-        try {
-            while (page !== page.parent && page.parent.location.origin === location.origin) {
-                page = page.parent;
-            }
-        } catch (error) { /* Stop at a cross-origin embed. */ }
-        page.location.assign(next.href);
+        if (next) page.location.assign(next.href);
     }
 
     video.controls = false;
     byId('controls').hidden = false;
-    byId('next').hidden = !next || next.origin !== location.origin;
+    byId('next').hidden = !next;
     byId('next').addEventListener('click', nextEpisode);
     video.addEventListener('ended', nextEpisode);
     playButton.addEventListener('click', togglePlay);

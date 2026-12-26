@@ -2626,6 +2626,52 @@ function mac_url_vod_play($info,$param=[])
     return mac_url('vod/play',['sid'=>$param['sid'],'nid'=>$param['nid']],$info);
 }
 
+// 只给直连播放器同一集的站内播放页。保留 CMS 的排序、原始 sid 和稀疏的集号。
+function mac_movie_lines($info, $param)
+{
+    $current = (int)($param['sid'] ?? 0);
+    $nid = (int)($param['nid'] ?? 0);
+    if ($current < 1 || $nid < 1) {
+        return [];
+    }
+    $list = $info['vod_play_list'] ?? [];
+    $list[$current] = $list[$current] ?? [];
+    $players = config('vodplayer');
+    $direct = ['bfzym3u8', 'feifan', 'ffm3u8', 'gsm3u8', 'lzm3u8', 'wjm3u8'];
+    $episodeKey = static function ($name) {
+        $name = trim($name);
+        return preg_match('/^(?:第\s*|EP\.?\s*)?([0-9]+)\s*(?:集|期|话)?$/iu', $name, $m)
+            ? (int)$m[1] : $name;
+    };
+    $part = $episodeKey($list[$current]['urls'][$nid]['name'] ?? '');
+    $lines = [];
+    foreach ($list as $sid => $line) {
+        $sid = (int)$sid;
+        if ($sid !== $current) {
+            $episode = $line['urls'][$nid] ?? [];
+            $from = $episode['from'] ?? $line['from'] ?? '';
+            $url = trim($episode['url'] ?? '');
+            if ($sid < 1 || !in_array($from, $direct, true) || empty($players[$from]['status'])
+                || !empty($players[$from]['ps']) || (int)($episode['nid'] ?? 0) !== $nid
+                || !preg_match('~^(?:https?://[^/\s]+/|/?upload/)\S+$~iD', $url)) {
+                continue;
+            }
+            // 不同片源的单集电影常用“正片”“HD”等不同画质标签。剧集则须匹配集名或集号。
+            $other = $episodeKey($episode['name'] ?? '');
+            if ($part !== '' && $part !== $other && (is_int($part) || is_int($other)
+                || count($list[$current]['urls']) > 1 || count($line['urls']) > 1)) {
+                continue;
+            }
+        }
+        $lines[] = [
+            'sid' => $sid, 'nid' => $nid,
+            'href' => mac_url_vod_play($info, ['sid' => $sid, 'nid' => $nid]),
+            'name' => trim($line['player_info']['show'] ?? '') ?: '线路' . $sid,
+        ];
+    }
+    return $lines;
+}
+
 function mac_url_vod_down($info,$param=[])
 {
     if($param=='first'){

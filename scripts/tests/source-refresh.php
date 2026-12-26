@@ -15,7 +15,8 @@ $host = $prefix . "www.zglzh.com:443_0_{$flag}_";
 $mobile = $prefix . "m.zglzh.com_1_{$flag}_";
 $affected = [$data . 'vod_detail_12_', $data . 'vod_detail__my_film', $data . 'vod_detail_12_my_film',
     $host . 'vod/detail_20261226_scores_page=1&sid=1&id=12&ids=',
-    $mobile . 'vod/down_id=12&nid=2', $host . 'vod/player_page=1&id=12'];
+    $mobile . 'vod/down_id=12&nid=2', $host . 'vod/player_page=1&id=12',
+    $host . 'vod/play_20261227_scores_page=1&sid=3&nid=2&id=12'];
 foreach (range(1, 1200) as $i) {
     $affected[] = $mobile . 'vod/play_20261226_scores_page=1&sid=1&nid=' . $i . '&id=12';
 }

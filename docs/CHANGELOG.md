@@ -1,5 +1,26 @@
 # 修改记录
 
+## 2026-12-27 · 处理 PHPUnit 开发依赖告警、升级 hls.js 和自动切换备用线路
+
+### 依赖与运行范围
+
+- GitHub API 确认 [Dependabot #1](https://github.com/honourfuture/www-zglzh-com/security/dependabot/1) 指向 `thinkphp/composer.json` 的开发依赖 `phpunit/phpunit 4.8.*`。[CVE-2026-24765](https://github.com/advisories/GHSA-vvj3-c3rp-c85p) 涉及 PHPT 测试处理覆盖率数据时的不安全反序列化。本站没有根 Composer 清单或锁文件，未包含 ThinkPHP 上游测试套件。移除该框架清单中已不用的 `require-dev` 测试工具组，保留运行依赖及自动加载配置。
+- 核对两份 `installed.json`、安装目录及实际自动加载，主站 7 个包和又拍云 4 个包中均未安装 PHPUnit。部分上游 vendor 清单和安装元数据仍记录其自己的旧测试依赖。生产发布沿用随仓库交付的运行库，不要在这些子目录安装开发依赖。若需维护上游测试，在站外隔离环境使用已修补且兼容目标 PHP 的 PHPUnit。未手工忽略告警。
+- 本地播放器使用官方 [hls.js 1.5.20](https://github.com/video-dev/hls.js/releases/tag/v1.5.20)。校验 [npm 包](https://registry.npmjs.org/hls.js/-/hls.js-1.5.20.tgz) 的 SHA-512 完整性后取 `dist/hls.min.js`，文件 SHA-256 为 `d016c1230496ee59f3f5b01c16cce4cc01b5a1d3d357adec200c908b131ebe49`，许可证随库保存。`movie.js` 与旧版 `dplayer.html` 均引用 `dplayer/hls.min.js?v=1.5.20`，播放器脚本和样式更新至 `?v=20261227-2`。CSP 与 `24dec9d` 完全一致。
+
+### 切线规则
+
+- 海螺播放页按 CMS 顺序提供同一集的站内链接和线路名，不输出备用媒体地址。备选限于接入 `movie.html` 的六个直连适配器，排除禁用、需要解析、空地址、缺集和集号不符的线路。保留原有手动播放列表。只有默认 `vod/play` 整页缓存键更新，采集脚本仍能定向清理新旧缓存。
+- 当前线路恢复及原生兜底均失败后，按列表顺序寻找下一条未试过的 `sid`，到末尾后从头查找。目标须与当前页面同源，且精确匹配本站 `/player/<id>/index_<sid>_<nid>.html`。新页显示切换提示。尝试记录随当前标签页的自动跳转传递，目标页读取后即移除，未领取的记录两分钟失效。
+- 全部失败后停止跳转，可重新加载当前线路或手动选线。无法读写会话存储时仅提供手动操作，避免循环。手动选线或重新打开播放页开始新一轮尝试。
+
+### 验证与发布
+
+- Node.js 22 下 `node --test scripts/tests/movie-player.js` 25 项通过。PHP 7.4.3、8.2.35 的语法、自动加载及 `movie-lines`、`source-refresh`、`longtail-template`、`longtail-refresh`、`source-client`、`domain-rules` 六组回归通过。PHP 7.4 本机已有 Redis 扩展重复加载警告。
+- Chrome 159 用实际模板输出的候选列表模拟三条 404 线路，依次尝试 1、3、4 后停止。重新加载仅重试 4，手动选择 1 后自动切到 3，出现提示并播放真实光速片源。
+- Chrome、Edge 159 通过原 CSP 播放 `https://v.gsuus.com/play/dJ6ErYJd/index.m3u8`，密钥和 `gs.gszyi.com:999` 分片请求成功，均解码出 1792×1080 画面，无 CSP 违规。初测遇分片节点连接超时，使用公开 DNS 返回的可用节点复测通过。系统 DNS 更新后，Chrome 访问[光速播放页](https://www.zglzh.com/player/125197/index_1_1.html)，仅在测试浏览器内替换四份本地播放器资源，不指定节点，首片约 33 秒下载完成，播放约 4 秒解码 101 帧。代码未固定 IP，实际起播时间仍受片源节点影响。
+- 星河从 `24dec9d` 按[快进发布流程](xinghe-vod-sources.md#1-备份拉取安装)升级，清理海螺编译模板并刷新播放页及 `/static/player/` 对应静态缓存。若 OPcache 不检查时间戳，按原流程平滑重载 PHP-FPM。无需执行 SQL、Composer 或重装定时任务。未部署星河。
+
 ## 2026-12-27 · 修复光速等 AES-128 HLS 直连线路无法起播
 
 ### 播放与恢复

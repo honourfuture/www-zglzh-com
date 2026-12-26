@@ -23,8 +23,8 @@ class All extends Controller
     {
         // mac_param_url 没有 slug。长尾页只使用控制器校验过的路径，忽略查询串。
         $key = $tpl === 'kw/index' ? request()->pathinfo() : http_build_query(mac_param_url());
-        // 隔离已缓存的旧评分和榜单页面。
-        $tpl .= '_20261226_scores';
+        // 只更新播放页，避免命中没有备用线路信息的旧缓存。
+        $tpl .= $tpl === 'vod/play' ? '_20261227_scores' : '_20261226_scores';
         return $_SERVER['HTTP_HOST'] . '_' . MAC_MOB . '_' . $GLOBALS['config']['app']['cache_flag']
             . '_' . $tpl . '_' . $key;
     }
