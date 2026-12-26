@@ -12,6 +12,8 @@
     <div class="conch-ctwrap">
         {include file="module/nanos"}
         {include file="module/hots"}
+        {php}$movieLinks = model('VodLongtail')->home();{/php}
+        {include file="module/movie-longtail"}
         <div class="container">{include file="ads/ads-all"}</div>
         {include file="module/weeks"}
         {include file="module/vods"}

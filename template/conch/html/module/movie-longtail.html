@@ -1,0 +1,14 @@
+{notempty name="movieLinks"}
+{if $maccms.aid==1}<div class="container">{/if}
+<section class="hl-row-box hl-movie-searches">
+    <div class="hl-rb-head clearfix">
+        <h2 class="hl-rb-title">{if $maccms.aid==1}热门电影搜索{else/}影迷常搜{/if}</h2>
+    </div>
+    <ul>
+        {foreach name="movieLinks" item="movieUrl" key="movieWord"}
+        <li><a class="hl-bg-subs" href="{$movieUrl|htmlspecialchars}">{$movieWord|htmlspecialchars}</a></li>
+        {/foreach}
+    </ul>
+</section>
+{if $maccms.aid==1}</div>{/if}
+{/notempty}

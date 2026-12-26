@@ -1,0 +1,110 @@
+<?php
+namespace Zglzh\Metadata;
+
+use RuntimeException;
+
+require_once __DIR__ . '/Store.php';
+require_once __DIR__ . '/Rankings.php';
+require_once __DIR__ . '/MovieSuggest.php';
+require_once __DIR__ . '/CurrentMovies.php';
+require_once __DIR__ . '/LongtailPool.php';
+require_once __DIR__ . '/LongtailRefresh.php';
+
+final class LongtailCommand
+{
+    private static function options(array $args): array
+    {
+        $rules = ['dry-run'=>'', 'rollback'=>'[0-9]{14}-[0-9a-f]{12}', 'refresh-only'=>'',
+            'top'=>'(?:[6-9]|[1-9][0-9]|100)', 'per-movie'=>'(?:[6-9]|1[0-2])'];
+        $options = [];
+        while ($args) {
+            $arg = array_shift($args);
+            [$name,$value] = array_pad(explode('=', substr($arg, 2), 2), 2, null);
+            if (substr($arg, 0, 2) !== '--' || !isset($rules[$name]) || isset($options[$name])) {
+                throw new RuntimeException('选项未知或重复，请用 --help 查看用法');
+            }
+            $rule = $rules[$name];
+            if ($rule && $value === null) {
+                $value = array_shift($args);
+            }
+            if ($rule ? !preg_match("/^$rule$/D", (string)$value) : $value !== null) {
+                throw new RuntimeException("选项 --$name 的值无效");
+            }
+            $options[$name] = $rule ? $value : true;
+        }
+        if (isset($options['rollback']) && array_diff(array_keys($options), ['rollback','dry-run'])) {
+            throw new RuntimeException('回滚只能与 --dry-run 组合');
+        }
+        if (isset($options['refresh-only']) && count($options) !== 1) {
+            throw new RuntimeException('--refresh-only 需单独执行');
+        }
+        return $options;
+    }
+
+    public static function run(array $argv, callable $transport = null, callable $refresh = null): array
+    {
+        $start = microtime(true);
+        $now = (int)$start;
+        $s = $movies = null;
+        $summary = ['batch_id'=>date('YmdHis', $now) . '-' . bin2hex(random_bytes(6)), 'errors'=>0,
+            'scanned'=>0, 'inserted'=>0, 'updated'=>0, 'expired'=>0, 'deleted'=>0, 'changes'=>0,
+            'conflicts'=>0, 'reviews'=>0, 'committed'=>false, 'refresh_pending'=>false];
+        try {
+            $options = self::options(array_slice($argv, 1));
+            $rollback = $options['rollback'] ?? null;
+            $force = isset($options['refresh-only']);
+            $config = require dirname(__DIR__, 2) . '/application/database.php';
+            $s = new Store($config, isset($options['dry-run']), $summary['batch_id'], true);
+            $summary['dry_run'] = $s->dry;
+            echo Store::json(['batch_id'=>$s->batch, 'dry_run'=>$s->dry, 'database'=>$config['database'],
+                'state_dir'=>$s->directory, 'rollback'=>$rollback]) . PHP_EOL;
+            if (!$force) {
+                $table = new LongtailPool($s);
+                $pool = [];
+                if (!$rollback) {
+                    $movies = new CurrentMovies($s, new MovieSuggest($transport), $now);
+                    $pool = $movies->pool((int)($options['top'] ?? 96), (int)($options['per-movie'] ?? 8));
+                    $movies->checkMovies();
+                    $summary['selected'] = count(array_unique(array_column($pool, 'vod_id')));
+                }
+                $summary = $table->change($pool, $now, $rollback) + $summary;
+                $summary['changes'] = $s->changes;
+                $summary['committed'] = !$s->dry && $s->changes > 0;
+            }
+            if (!$s->dry && !$s->conflicts) {
+                $summary['refresh_pending'] = true;
+                $summary += LongtailPool::refresh($s, $force, $refresh ?? [LongtailRefresh::class, 'refresh']);
+                $summary['refresh_pending'] = false;
+            }
+        } catch (\Throwable $e) {
+            ++$summary['errors'];
+            $summary['error'] = $e instanceof \PDOException ? '数据库操作失败 SQLSTATE ' . $e->getCode() : $e->getMessage();
+        }
+        if ($movies) {
+            $summary['scanned'] = $movies->scanned;
+            $summary['errors'] += $movies->errors;
+        }
+        if ($s) {
+            $summary['conflicts'] = $s->conflicts;
+            $summary['reviews'] = $s->reviews;
+        }
+        $summary['elapsed_ms'] = (int)round(1000 * (microtime(true) - $start));
+        $summary['exit_code'] = isset($summary['error']) ? 1 : ($summary['conflicts'] ? 2 : 0);
+        echo Store::json($summary) . PHP_EOL;
+        return $summary;
+    }
+
+    public static function main(array $argv): int
+    {
+        if (array_slice($argv, 1) === ['--help']) {
+            echo "php scripts/sync-movie-longtail.php [--top=96] [--per-movie=8] [--dry-run]\n"
+                . "php scripts/sync-movie-longtail.php --rollback=BATCH_ID [--dry-run]\n"
+                . "php scripts/sync-movie-longtail.php --refresh-only\n"
+                . "全站上限 6–100 个词，每片 6–12 个。实写会下线本轮未入选的旧词。\n";
+            return 0;
+        }
+        umask(0077);
+        date_default_timezone_set('Asia/Shanghai');
+        return self::run($argv)['exit_code'];
+    }
+}

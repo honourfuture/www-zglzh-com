@@ -27,7 +27,7 @@ final class Store
     public $changes = 0;
     public $reviews = 0;
     public $conflicts = 0;
-    private $audit;
+    public $audit;
 
     public function __construct(array $config, bool $dry, string $batch, bool $inlinePreview = false)
     {
@@ -54,7 +54,7 @@ final class Store
         }
         $key = sha1($database . '/' . $prefix);
         if (!$this->db->query("SELECT GET_LOCK('vod_sync_$key',0)")->fetchColumn()) {
-            throw new RuntimeException('当前库已有校对、热榜或回滚任务运行中');
+            throw new RuntimeException('当前库已有校对、热榜、长尾词或回滚任务运行中');
         }
         $this->db->query("SELECT vod_id FROM $this->vod LIMIT 0");
         // 热榜预览直接输出待审行，不创建任何目录。校对预览仍需在站外保存续跑断点。

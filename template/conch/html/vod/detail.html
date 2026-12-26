@@ -2,7 +2,16 @@
 <html>
 <head>
 {include file="public/meta"} 
-{include file="public/seos"}  
+{php}
+$movieTerms = model('VodLongtail')->detail($obj, [
+    'movie-overview' => true,
+    'playlist' => $conch['detail']['play']['btn'] == 1,
+    'movie-synopsis' => $conch['detail']['content']['btn'] == 1 && !empty($obj['vod_content']),
+    'movie-related' => $conch['theme']['rel']['btn'] == 1,
+    'movie-rating' => !empty($obj['display_score']) && !in_array($obj['type_id'], explode(',', $conch['theme']['svideo']['id'])),
+], $maccms['site_name']);
+{/php}
+{include file="public/seos"}
 {include file="public/include"}
 </head>
 <body class="{if$conch['detail']['bg']['btn']==1}conch-hasbg {/if}conch-hasone">
@@ -20,7 +29,7 @@
                 {include file="ads/ads-all"}
                 <div class="hl-row-box clearfix">
                     <div class="hl-col-xs-12 hl-col-md-70w hl-col-lg-9">
-                        <div class="hl-detail-content{if in_array($obj.type_id, explode(',',$id1))} hl-wide-items{/if} hl-marg-right50 clearfix">
+                        <div id="movie-overview" class="hl-detail-content{if in_array($obj.type_id, explode(',',$id1))} hl-wide-items{/if} hl-marg-right50 clearfix">
                             <div class="hl-dc-pic">
                             	<span class="hl-item-thumb hl-lazy" title="{$obj.vod_name}" data-original="{:mac_url_img($obj.vod_pic)}">
                                     {if$conch['theme']['cover']['tag']==1}
@@ -32,7 +41,7 @@
                             </div>
                             <div class="hl-dc-content">
                                 <div class="hl-dc-headwrap">
-                                    <h2 class="hl-dc-title hl-data-menu">{$obj.vod_name}</h2>
+                                    <h1 class="hl-dc-title hl-data-menu">{$obj.vod_name|htmlspecialchars}</h1>
                                     {if$obj.vod_sub!=''}<div class="hl-dc-sub">{$obj.vod_sub}</div>{/if}
                                 </div>
                                 {include file="widget/vod-data"}
@@ -77,7 +86,7 @@
                         </div>
                     </div>
                     <div class="hl-col-xs-12 hl-col-md-30w hl-col-lg-3{if in_array($obj.type_id, explode(',',$id1))} hl-hidden-xs hl-hidden-sm{/if}">
-                        <div class="hl-detail-side hl-bg-site{if in_array($obj.type_id, explode(',',$id1))} hl-wide-items{/if} clearfix">
+                        <div id="movie-rating" class="hl-detail-side hl-bg-site{if in_array($obj.type_id, explode(',',$id1))} hl-wide-items{/if} clearfix">
                             {if !in_array($obj.type_id, explode(',',$id1))}
                             {include file="widget/scores"}
                             {/if}
@@ -108,6 +117,8 @@
                         {if$conch['detail']['content']['btn']==1}
                         {include file="module/content"}{/if}
                         {include file="module/related"}
+                        {php}$movieLinks = $movieTerms['links'] ?? [];{/php}
+                        {include file="module/movie-longtail"}
                         {include file="module/comment"}
                     </div>
                 </div>

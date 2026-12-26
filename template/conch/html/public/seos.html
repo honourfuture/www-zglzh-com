@@ -27,7 +27,11 @@
 <meta name="keywords" content="{$param.wd}{$param.actor}{$param.director}{$param.area}{$param.lang}{$param.year}{$param.class}在线观看,{$param.wd}{$param.actor}{$param.director}{$param.area}{$param.lang}{$param.year}{$param.class}迅雷下载" />
 <meta name="description" content="{$param.wd}{$param.actor}{$param.director}{$param.area}{$param.lang}{$param.year}{$param.class}的搜索结果,{$maccms.site_name}" />
 {elseif$maccms.aid==14}
-{if condition="($obj['type_id']==2) OR ($obj['type_id_1']==2) OR ($obj['type_id']==3) OR ($obj['type_id_1']==3) OR ($obj['type_id']==4) OR ($obj['type_id_1']==4)"}
+{if !empty($movieTerms['keywords'])}
+<title>《{$obj.vod_name|htmlspecialchars}》在线观看 - {$maccms.site_name|htmlspecialchars}</title>
+<meta name="keywords" content="{$movieTerms.keywords|htmlspecialchars}" />
+<meta name="description" content="{$obj.vod_name|htmlspecialchars}剧情介绍：{$obj.vod_blurb|htmlspecialchars}..." />
+{elseif condition="($obj['type_id']==2) OR ($obj['type_id_1']==2) OR ($obj['type_id']==3) OR ($obj['type_id_1']==3) OR ($obj['type_id']==4) OR ($obj['type_id_1']==4)"}
 <title>《{$obj.vod_name}》{if$obj.type_1!=''}{$obj.type_1.type_name}{else}{$obj.type.type_name}{/if}全集在线观看_{$obj.vod_name}全集下载-{$maccms.site_name}</title>
 <meta name="keywords" content="{$obj.vod_name}{if$obj.type_1!=''}{$obj.type_1.type_name}{else}{$obj.type.type_name}{/if},{$obj.vod_name}全集,{$obj.vod_name}在线观看,{$obj.vod_name}迅雷下载,{$obj.vod_name}百度网盘,{$maccms.site_name}" />
 <meta name="description" content="{$obj.vod_name}剧情介绍：{$obj.vod_blurb}..." />

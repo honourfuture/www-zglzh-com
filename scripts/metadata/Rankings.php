@@ -39,7 +39,8 @@ final class Rankings
         return $count;
     }
 
-    private function playable(array $vod): bool
+    // 热榜与电影长尾词共用启用的播放器、分组和地址校验。
+    public function playable(array $vod): bool
     {
         $groups = explode('$$$', $vod['vod_play_url']);
         foreach (explode('$$$', $vod['vod_play_from']) as $index => $player) {
