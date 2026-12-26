@@ -43,6 +43,7 @@ think\Route::import(require APP_PATH . 'route.php');
 Config::set('database', $db);
 Config::set('pathinfo_depr', '/');
 Config::set('url_html_suffix', 'html');
+Config::set('vodplayer', ['web'=>['status'=>1]]);
 Cache::init(['type' => 'File', 'path' => RUNTIME_PATH, 'cache_subdir' => false]);
 $GLOBALS['config']['app'] = ['cache_flag' => 'test'];
 $GLOBALS['config']['view'] = ['vod_detail' => 0];
@@ -55,6 +56,8 @@ $terms = $db['prefix'] . 'vod_longtail';
 Db::execute("CREATE TEMPORARY TABLE $vod (vod_id INT PRIMARY KEY, type_id INT DEFAULT 1,
     vod_en VARCHAR(30) DEFAULT 'example', vod_time INT DEFAULT 1, vod_status INT DEFAULT 1,
     vod_lock INT DEFAULT 0, vod_copyright INT DEFAULT 0, vod_play_from VARCHAR(30) DEFAULT 'web',
+    vod_pwd VARCHAR(10) DEFAULT '', vod_pwd_play VARCHAR(10) DEFAULT '', vod_jumpurl VARCHAR(10) DEFAULT '',
+    vod_remarks VARCHAR(50) DEFAULT '', vod_points INT DEFAULT 0, vod_points_play INT DEFAULT 0, vod_douban_score FLOAT DEFAULT 0,
     vod_play_url VARCHAR(30) DEFAULT 'https://example.org/play') ENGINE=MyISAM");
 Db::execute("INSERT INTO $vod(vod_id) VALUES (1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11)");
 Db::execute("UPDATE $vod SET vod_status=0 WHERE vod_id=8");
@@ -69,12 +72,15 @@ $home = file_get_contents($base . 'index/index.html');
 $detail = file_get_contents($base . 'vod/detail.html');
 foreach ([$home, $detail] as $compiled) {
     $template->parse($compiled);
-    token_get_all($compiled, TOKEN_PARSE);
+    foreach (token_get_all($compiled, TOKEN_PARSE) as $token) {
+        // 这些原本意为字符串的裸标识符在 PHP 8 会中断整个页面。
+        if (is_array($token) && $token[0] === T_STRING) {
+            checkMovieView(!preg_match('/^(?:[a-h]|all|vod_actor|hits_week|hits_month)$/D', $token[1]),
+                '模板包含未加引号的字符串 ' . $token[1]);
+        }
+    }
     checkMovieView(substr_count($compiled, "model('VodLongtail')") === 1
         && substr_count($compiled, 'hl-movie-searches') === 1, '长尾词模型或模块重复加载');
-}
-foreach (['playlist', 'movie-overview', 'movie-synopsis', 'movie-rating', 'movie-related'] as $anchor) {
-    checkMovieView(substr_count($compiled, 'id="' . $anchor . '"') === 1, "详情锚点 $anchor 缺失或不唯一");
 }
 $detail = preg_replace('~<body.*?\{php\}\$movieLinks~s', '{php}$movieLinks', $detail);
 $detail = substr($detail, 0, strpos($detail, '{include file="module/comment"}'));
@@ -117,30 +123,31 @@ $add(1, '甲片播放线路', 'watch', 198);
 $add(1, '类似甲片的电影', 'info', 197);
 $add(1, '甲片评分', 'info', 196);
 $add(1, '甲片演员表', 'info', 195);
+$add(1, '悬疑电影甲片', 'combo', 194);
 for ($i = 2; $i <= 11; $i++) {
     $add($i, '电影' . $i . '在线观看', 'watch', $i > 7 ? 500 : 190 - $i);
 }
 $add(2, '电影2剧情介绍', 'info', 180);
 $add(3, '喜剧电影3', 'combo', 179);
 $html = $render(1);
-checkMovieView(substr_count($html, 'href="/show/') === 6 && strpos($html, '电影2剧情介绍') !== false
+checkMovieView(substr_count($html, 'href="/kw/') === 6 && strpos($html, '电影2剧情介绍') !== false
     && strpos($html, '喜剧电影3') !== false && strpos($html, 'vodsearch') === false
-    && !preg_match('~/show/(?:7|8|9|10|11)\.~', $html), '首页排序、去重、影片状态或路由错误');
+    && !preg_match('~电影(?:7|8|9|10|11)在线观看|/show/~', $html), '首页排序、去重、影片状态或路由错误');
 $html = $render(14);
 checkMovieView(substr_count($html, 'name="keywords"') === 1 && strpos($html, 'content="甲片,甲片在线观看,甲片剧情介绍,猪锅锅影视"') !== false
     && strpos($html, '过期词') === false && strpos($html, '迅雷下载') === false, 'SEO 数量或排序错误');
-checkMovieView(substr_count($html, 'href="/show/1.html#') === 3 && strpos($html, '#playlist') !== false
-    && strpos($html, '#movie-synopsis') !== false && strpos($html, '#movie-related') !== false, '详情锚点错误');
-$params['conch']['detail']['play']['btn'] = 0;
-$params['obj']['vod_content'] = '';
-$params['conch']['theme']['rel']['btn'] = 0;
-$html = $render(14);
-checkMovieView(substr_count($html, 'href=') === 2 && strpos($html, '#movie-rating') !== false
-    && strpos($html, '#movie-overview') !== false, '关闭模块仍出现锚点');
+checkMovieView(substr_count($html, 'href="/kw/') === 3 && strpos($html, '/show/') === false
+    && strpos($html, '/vodsearch/') === false, '详情独立路由错误');
+foreach (['甲片在线观看','甲片剧情介绍','悬疑电影甲片'] as $keyword) {
+    checkMovieView(strpos($html, 'href="/kw/' . sha1('1/' . $keyword) . '.html"') !== false, '未按意图选择独立页');
+}
 $GLOBALS['config']['view']['vod_detail'] = 2;
 $add(1, '甲片"<x>&', 'combo', 400);
 checkMovieView(substr_count($render(14), '甲片&quot;&lt;x&gt;&amp;') === 2
-    && strpos($render(1), 'href="/movie/1.html"') !== false, '转义或静态路径错误');
+    && strpos($render(1), 'href="/kw/' . sha1('1/甲片在线观看') . '.html"') !== false, '转义或静态路径错误');
 $params['obj']['vod_lock'] = 1;
 checkMovieView(strpos($render(14), '影迷常搜') === false, '锁片未降级');
+$params['obj']['vod_lock'] = 0;
+$params['obj']['vod_play_url'] = '无效播放地址';
+checkMovieView(strpos($render(14), '影迷常搜') === false, '无有效播放地址时详情仍指向长尾页');
 echo "Longtail front end OK\n";

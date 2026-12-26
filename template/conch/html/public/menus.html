@@ -32,7 +32,7 @@
                     {if$conch['nav']['type']['PC']!==''}
                     {maccms:type ids="'.$conch['nav']['type']['PC'].'" order="asc" by="sort" id="vo1" key="key1"}
                     <li class="hl-menus-item">
-                        <a href="{$conch['nav']['type']['link-'.$vo1.type_id.'']|mac_default=mac_url_type($vo1)}"{if condition="($vo1.type_id eq $GLOBALS['type_id'] || $vo1.type_id eq $GLOBALS['type_pid'] || $vo1.type_mid eq $maccms.mid&&$vo1.type_mid neq 1)"} class="active"{/if}>{include file="widget/icon"}<span>{$vo1.type_name}</span>{if$vo1.type_mid==1}<em>{$vo1.type_id|mac_data_count=all}</em>{/if}
+                        <a href="{$conch['nav']['type']['link-'.$vo1.type_id.'']|mac_default=mac_url_type($vo1)}"{if condition="($vo1.type_id eq $GLOBALS['type_id'] || $vo1.type_id eq $GLOBALS['type_pid'] || $vo1.type_mid eq $maccms.mid&&$vo1.type_mid neq 1)"} class="active"{/if}>{include file="widget/icon"}<span>{$vo1.type_name}</span>{if$vo1.type_mid==1}<em>{$vo1.type_id|mac_data_count='all'}</em>{/if}
                         </a>
                     </li>
                     {if$conch['nav']['child']['btn']==1}

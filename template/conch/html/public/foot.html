@@ -4,7 +4,7 @@
             <div class="hl-footwrap-item">
                  <div class="hl-foot-extra">
                     <ul class="hl-fe-list clearfix">
-                       {if in_array(a, explode(',',$conch['nav']['bottom']['PC']))}
+                       {if in_array('a', explode(',',$conch['nav']['bottom']['PC']))}
                         <li class="hl-mqr-item hl-hidden-xs">
                             <a href="javascript:void(0)"><i class="iconfont hl-icon-shouji"></i></a>
                             <div class="hl-alert-box hl-bg-site hl-fadeIn">
@@ -16,13 +16,13 @@
                             </div>
                         </li>
                         {/if}
-                        {if in_array(b, explode(',',$conch['nav']['bottom']['PC']))||in_array(b, explode(',',$conch['nav']['bottom']['mobile']))}
+                        {if in_array('b', explode(',',$conch['nav']['bottom']['PC']))||in_array('b', explode(',',$conch['nav']['bottom']['mobile']))}
                         <li class="hl-color-item{if strpos($conch['nav']['bottom']['PC'],'b')===false} hl-hide-sm{/if}{if strpos($conch['nav']['bottom']['mobile'],'b')===false} hl-hidden-xs{/if}">
                             {if$conch['theme']['style']['color']==1}
                             <a id="white" href="javascript:void(0)"><i class="iconfont hl-icon-taiyang"></i><span>浅色模式</span></a>{else}<a id="black" href="javascript:void(0)"><i class="iconfont hl-icon-yueliang"></i><span>深色模式</span></a>{/if}
                         </li>
                         {/if}
-                        {if in_array(c, explode(',',$conch['nav']['bottom']['PC']))||in_array(c, explode(',',$conch['nav']['bottom']['mobile']))}
+                        {if in_array('c', explode(',',$conch['nav']['bottom']['PC']))||in_array('c', explode(',',$conch['nav']['bottom']['mobile']))}
                         <li class="hl-gbook-item{if strpos($conch['nav']['bottom']['PC'],'c')===false} hl-hide-sm{/if}{if strpos($conch['nav']['bottom']['mobile'],'c')===false} hl-hidden-xs{/if}">
                             <a href="{$conch['nav']['mid']['link-5']|mac_default=mac_url('gbook/index')}"><i class="iconfont hl-icon-liuyan"></i><span>{$conch['nav']['bottom']['mid']['title-5']}</span></a>
                         </li>
@@ -32,7 +32,7 @@
                             <a href="{$conch['nav']['bottom']['custom']['link']}"><i class="iconfont {$conch['nav']['bottom']['custom']['code']}"></i><span>{$conch['nav']['bottom']['custom']['title']}</span></a>
                         </li>
                         {/if}
-                        {if in_array(e, explode(',',$conch['nav']['bottom']['PC']))||in_array(e, explode(',',$conch['nav']['bottom']['mobile']))}
+                        {if in_array('e', explode(',',$conch['nav']['bottom']['PC']))||in_array('e', explode(',',$conch['nav']['bottom']['mobile']))}
                         <li class="hl-back-item{if strpos($conch['nav']['bottom']['PC'],'e')===false} hl-hide-sm{/if}{if strpos($conch['nav']['bottom']['mobile'],'e')===false} hl-hidden-xs{/if}">
                             <a class="hl-back-top" href="javascript:scroll(0,0)"><i class="iconfont hl-icon-jiantoushang"></i><span>{$conch['nav']['bottom']['back']['title']|mac_default='返回顶部'}</span></a>
                         </li>

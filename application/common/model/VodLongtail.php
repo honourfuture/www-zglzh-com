@@ -1,51 +1,103 @@
 <?php
 namespace app\common\model;
 
+use app\common\util\MoviePlayback;
 use think\Db;
 
-/** 前台只读取已发布的词池，详情页与静态生成共用同一份结果。 */
+/** 入口、RSS 和独立页共用同一套网址与可展示条件。 */
 class VodLongtail extends Base
 {
     protected $name = 'vod_longtail';
+    private const TERM_FIELDS = 'slug,vod_id,keyword,intent,status,updated_at';
+    private const CHECK_FIELDS = 'vod_id,type_id,vod_status,vod_lock,vod_copyright,vod_pwd,vod_pwd_play,vod_jumpurl,'
+        . 'vod_play_from,vod_play_url,vod_remarks,vod_points,vod_points_play,vod_douban_score';
 
-    public function home()
+    public static function url($slug)
+    {
+        return preg_match('/^[a-f0-9]{40}$/D', $slug) ? MAC_PATH . 'kw/' . $slug . '.html' : '';
+    }
+
+    private static function canPublish(array $vod)
+    {
+        return !empty($vod['vod_status']) && empty($vod['vod_lock']) && empty($vod['vod_copyright'])
+            && empty($vod['vod_pwd']) && empty($vod['vod_pwd_play']) && empty($vod['vod_jumpurl']);
+    }
+
+    // 公开页与站点地图按游客详情权限判断，即使生成请求来自已登录的管理员。
+    public static function publicTypes(array $types)
+    {
+        $guest = empty($GLOBALS['config']['user']['status']) ? null : (model('Group')->getCache()[1] ?? []);
+        return array_filter($types, static function ($type) use ($guest) {
+            $id = $type['type_id'];
+            return (int)($type['type_status'] ?? 1) === 1 && ($guest === null ||
+                (!empty($guest['group_popedom'][$id][2]) && strpos(',' . ($guest['group_type'] ?? ''), ",$id,") !== false));
+        });
+    }
+
+    // 两次同步之间原片资料可能已被修订，不能继续发布失去依据的版本或评分承诺。
+    private static function supported(array $term, array $vod)
+    {
+        $word = $term['keyword'];
+        $remarks = trim($vod['vod_remarks'] ?? '');
+        if (strpos($word, '豆瓣评分') !== false && !($vod['vod_douban_score'] > 0 && $vod['vod_douban_score'] <= 10)) {
+            return false;
+        }
+        if (strpos($word, '免费') !== false && (!in_array($remarks, ['免费','免费观看'], true)
+            || $vod['vod_points'] || $vod['vod_points_play'])) {
+            return false;
+        }
+        if (strpos($word, '未删减') !== false && !in_array($remarks, ['未删减','未删减版'], true)) {
+            return false;
+        }
+        if (strpos($word, '完整版') !== false) {
+            $allowed = strpos($word, '高清完整版') !== false ? ['高清完整版','HD完整版'] : ['完整版','高清完整版','HD完整版'];
+            return in_array($remarks, $allowed, true);
+        }
+        return true;
+    }
+
+    private function active()
     {
         try {
-            // 词池上限 100。小表按热度取词，主表按主键检查同步后下架、锁定的影片。
-            $rows = Db::name('VodLongtail')->alias('lt')
-                ->join('__VOD__ v', 'v.vod_id=lt.vod_id')
-                ->field('lt.keyword,lt.intent,v.vod_id,v.vod_en,v.vod_time,v.type_id')
-                ->where('lt.status', 1)->where('v.vod_status', 1)
-                ->where('v.vod_lock', 0)->where('v.vod_copyright', 0)
-                ->where('v.vod_play_from', '<>', '')->where('v.vod_play_url', '<>', '')
-                ->order('lt.score DESC,lt.id DESC')->limit(100)->select();
+            $rows = Db::name('VodLongtail')->field(self::TERM_FIELDS)->where('status', 1)
+                ->order('score DESC,id DESC')->limit(100)->select();
+            if (!$rows) {
+                return [];
+            }
+            // 每部影片只传输并检查一次播放串，不对每个词发起查询。
+            $ids = array_unique(array_column($rows, 'vod_id'));
+            $movies = Db::name('Vod')->field(self::CHECK_FIELDS)->where('vod_id', 'in', $ids)->select();
         } catch (\Exception $e) {
-            // 允许先更新主题再建表，不为每次读取额外执行表探测。
             return [];
         }
-        if (!$rows) {
-            return [];
+        $players = config('vodplayer');
+        $types = self::publicTypes(model('Type')->getCache('type_list') ?: []);
+        $eligible = [];
+        foreach ($movies as $vod) {
+            if (isset($types[$vod['type_id']]) && self::canPublish($vod) && MoviePlayback::sources($vod, $players, true)) {
+                $eligible[$vod['vod_id']] = $vod;
+            }
         }
+        return array_filter($rows, static function ($row) use ($eligible) {
+            return isset($eligible[$row['vod_id']]) && self::url($row['slug']) !== ''
+                && self::supported($row, $eligible[$row['vod_id']]);
+        });
+    }
 
-        // 按每部电影的最高分排序，轮换意图，避免整排都是“在线观看”。
+    private function popularLinks(array $rows, $exclude = 0)
+    {
         $films = [];
         foreach ($rows as $row) {
             $id = $row['vod_id'];
-            if (!isset($films[$id][$row['intent']])) {
+            if ($id != $exclude && !isset($films[$id][$row['intent']])) {
                 $films[$id][$row['intent']] = $row;
             }
         }
-        $types = model('Type')->getCache('type_list');
         $links = [];
         foreach ($films as $choices) {
             $intent = ['watch', 'info', 'combo'][count($links) % 3];
             $row = $choices[$intent] ?? reset($choices);
-            if (isset($links[$row['keyword']])) {
-                continue;
-            }
-            $row['type'] = $types[$row['type_id']] ?? ['type_en' => ''];
-            $row['type_1'] = $types[$row['type']['type_pid'] ?? 0] ?? ['type_id' => 0, 'type_en' => ''];
-            $links[$row['keyword']] = mac_url_vod_detail($row);
+            $links[$row['keyword']] = self::url($row['slug']);
             if (count($links) === 6) {
                 break;
             }
@@ -53,53 +105,105 @@ class VodLongtail extends Base
         return $links;
     }
 
-    public function detail(array $vod, array $sections, $site)
+    public function home()
     {
-        if (empty($vod['vod_status']) || !empty($vod['vod_lock']) || !empty($vod['vod_copyright'])
-            || empty($vod['vod_play_list'])) {
+        return $this->popularLinks($this->active());
+    }
+
+    public function sitemap()
+    {
+        $items = [];
+        foreach ($this->active() as $row) {
+            $items[] = ['url'=>mac_canonical_url(self::url($row['slug'])), 'keyword'=>$row['keyword']];
+        }
+        return $items;
+    }
+
+    public function detail(array $vod, $site)
+    {
+        if (!self::canPublish($vod) || empty($vod['vod_play_list'])) {
             return [];
         }
         try {
-            $rows = Db::name('VodLongtail')->field('keyword,intent')
+            $rows = Db::name('VodLongtail')->field(self::TERM_FIELDS)
                 ->where('vod_id', (int)$vod['vod_id'])->where('status', 1)
                 ->order('score DESC,id DESC')->limit(12)->select();
         } catch (\Exception $e) {
             return [];
         }
-        if (!$rows) {
+        if (!$rows || !isset(self::publicTypes(model('Type')->getCache('type_list') ?: [])[$vod['type_id']])
+            || !MoviePlayback::sources($vod, config('vodplayer'), true)) {
             return [];
         }
-
-        // 片名和站名里的逗号不能引入额外关键词。
-        $keywords = [$vod['vod_name'], ...array_slice(array_column($rows, 'keyword'), 0, 2), $site];
-        $keywords = array_unique(str_replace([',', '，'], ' ', $keywords));
-        if (empty($vod['type_1'])) {
-            $vod['type_1'] = ['type_id' => 0, 'type_en' => ''];
-        }
-        $links = [];
-        $url = mac_url_vod_detail($vod);
+        // 每个意图优先一个，保留最高两词供详情 SEO 使用。
+        $links = $keywords = $intents = [];
         foreach ($rows as $row) {
-            $word = $row['keyword'];
-            if ($row['intent'] === 'watch') {
-                $target = 'playlist';
-            } elseif (preg_match('/(剧情介绍|剧情简介|讲的是什么)$/u', $word)) {
-                $target = 'movie-synopsis';
-            } elseif (preg_match('/^类似.+的电影$|同类型电影$/u', $word)) {
-                $target = 'movie-related';
-            } elseif (preg_match('/评分(多少)?$/u', $word)) {
-                $target = 'movie-rating';
-            } else {
-                $target = 'movie-overview';
+            $url = self::url($row['slug']);
+            if (!$url || !self::supported($row, $vod)) {
+                continue;
             }
-            // 每个实际渲染的区域只保留一条入口。
-            $href = $url . '#' . $target;
-            if (!empty($sections[$target]) && !in_array($href, $links, true)) {
-                $links[$word] = $href;
-            }
-            if (count($links) === 3) {
-                break;
+            $keywords[] = $row['keyword'];
+            if (!isset($intents[$row['intent']]) && count($links) < 3) {
+                $links[$row['keyword']] = $url;
+                $intents[$row['intent']] = true;
             }
         }
-        return ['keywords' => implode(',', $keywords), 'links' => $links];
+        if (!$links) {
+            return [];
+        }
+        $keywords = [$vod['vod_name'], ...array_slice($keywords, 0, 2), $site];
+        $keywords = array_unique(str_replace([',', '，'], ' ', $keywords));
+        return ['keywords'=>implode(',', $keywords), 'links'=>$links];
+    }
+
+    public function relatedLinks(array $term)
+    {
+        $rows = $this->active();
+        $same = [];
+        foreach ($rows as $row) {
+            if ($row['vod_id'] == $term['vod_id'] && $row['slug'] !== $term['slug']) {
+                $same[$row['keyword']] = self::url($row['slug']);
+                if (count($same) === 4) {
+                    break;
+                }
+            }
+        }
+        return ['sameLinks'=>$same, 'hotLinks'=>$this->popularLinks($rows, $term['vod_id'])];
+    }
+
+    /** 每次请求先读实时状态，过期或下架时不允许旧整页缓存抢先返回 200。 */
+    public function resolve($slug)
+    {
+        if (!self::url($slug)) {
+            return ['status'=>404];
+        }
+        try {
+            $term = Db::name('VodLongtail')->field(self::TERM_FIELDS)->where('slug', $slug)->find();
+        } catch (\think\exception\PDOException $e) {
+            $error = $e->getData()['PDO Error Info'] ?? [];
+            if ((int)($error['Driver Error Code'] ?? 0) !== 1146) {
+                throw $e;
+            }
+            return ['status'=>404];
+        }
+        if (!$term) {
+            return ['status'=>404];
+        }
+        $vod = Db::name('Vod')->field(self::CHECK_FIELDS . ',vod_name,vod_en,vod_time,vod_pic,vod_year,'
+            . 'vod_area,vod_class,vod_actor,vod_director,vod_pubdate,vod_blurb,vod_content')
+            ->where('vod_id', (int)$term['vod_id'])->where('vod_status', 1)->find();
+        if (!$vod) {
+            return ['status'=>404];
+        }
+        $types = model('Type')->getCache('type_list') ?: [];
+        $vod['type'] = $types[$vod['type_id']] ?? ['type_id'=>$vod['type_id'], 'type_pid'=>0, 'type_en'=>''];
+        $vod['type_1'] = $types[$vod['type']['type_pid']] ?? ['type_id'=>0, 'type_en'=>''];
+        $sources = MoviePlayback::sources($vod, config('vodplayer'));
+        if ((int)$term['status'] !== 1 || !isset(self::publicTypes($types)[$vod['type_id']])
+            || !self::canPublish($vod) || !$sources || !self::supported($term, $vod)) {
+            return ['status'=>301, 'location'=>mac_url_vod_detail($vod)];
+        }
+        unset($vod['vod_play_url']);
+        return ['status'=>200, 'term'=>$term, 'vod'=>$vod, 'sources'=>$sources];
     }
 }

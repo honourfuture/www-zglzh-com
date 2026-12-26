@@ -32,5 +32,13 @@
 			<pubDate>{$vo.art_time|date='Y-m-d H:i:s',###}</pubDate>
 		</item>
 		{/maccms:art}
+		{php}$kwItems = model('VodLongtail')->sitemap();{/php}
+		{foreach name="kwItems" item="kwItem"}
+		<item>
+			<title>{:htmlspecialchars($kwItem['keyword'], ENT_QUOTES | ENT_XML1, 'UTF-8')}</title>
+			<link>{$kwItem.url|htmlspecialchars}</link>
+			<guid>{$kwItem.url|htmlspecialchars}</guid>
+		</item>
+		{/foreach}
 	</channel>
 </rss>

@@ -3,13 +3,7 @@
 <head>
 {include file="public/meta"} 
 {php}
-$movieTerms = model('VodLongtail')->detail($obj, [
-    'movie-overview' => true,
-    'playlist' => $conch['detail']['play']['btn'] == 1,
-    'movie-synopsis' => $conch['detail']['content']['btn'] == 1 && !empty($obj['vod_content']),
-    'movie-related' => $conch['theme']['rel']['btn'] == 1,
-    'movie-rating' => !empty($obj['display_score']) && !in_array($obj['type_id'], explode(',', $conch['theme']['svideo']['id'])),
-], $maccms['site_name']);
+$movieTerms = model('VodLongtail')->detail($obj, $maccms['site_name']);
 {/php}
 {include file="public/seos"}
 {include file="public/include"}

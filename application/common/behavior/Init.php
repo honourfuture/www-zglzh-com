@@ -75,7 +75,14 @@ class Init
                 config('template.view_path','');
             }
         }
-        config('url_route_on',$config['rewrite']['route_status']);
+        // 后台每次保存伪静态设置都会重写 route.php。只为前台 /kw/ 前缀注册独立规则。
+        $keywordRoute = ENTRANCE === 'index' && strpos(request()->pathinfo(), 'kw/') === 0;
+        if ($keywordRoute) {
+            \think\Route::import([
+                'kw/<slug>$' => ['kw/index', ['ext'=>'html'], ['slug'=>'[0-9a-f]{40}']],
+            ]);
+        }
+        config('url_route_on', $keywordRoute || $config['rewrite']['route_status']);
         if(empty($config['app']['pathinfo_depr'])){
             $config['app']['pathinfo_depr'] = '/';
         }

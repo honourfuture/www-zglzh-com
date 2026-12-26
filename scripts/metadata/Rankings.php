@@ -2,6 +2,9 @@
 namespace Zglzh\Metadata;
 
 use RuntimeException;
+use app\common\util\MoviePlayback;
+
+require_once dirname(__DIR__, 2) . '/application/common/util/MoviePlayback.php';
 
 final class Rankings
 {
@@ -42,27 +45,7 @@ final class Rankings
     // 热榜与电影长尾词共用启用的播放器、分组和地址校验。
     public function playable(array $vod): bool
     {
-        $groups = explode('$$$', $vod['vod_play_url']);
-        foreach (explode('$$$', $vod['vod_play_from']) as $index => $player) {
-            if (empty($this->players[$player]['status']) || empty($groups[$index])) {
-                continue;
-            }
-            foreach (explode('#', $groups[$index]) as $episode) {
-                $parts = explode('$', $episode);
-                $url = trim($parts[1] ?? $parts[0]);
-                if (!filter_var($url, FILTER_VALIDATE_URL) || !in_array(parse_url($url, PHP_URL_SCHEME), ['http','https'], true)
-                    || trim((string)parse_url($url, PHP_URL_PATH), '/') === '' || parse_url($url, PHP_URL_USER) !== null) {
-                    continue;
-                }
-                $host = trim(parse_url($url, PHP_URL_HOST), '[]');
-                if (filter_var($host, FILTER_VALIDATE_IP)
-                    ? filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)
-                    : strpos($host, '.') !== false) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return (bool)MoviePlayback::sources($vod, $this->players, true);
     }
 
     // 单次顺序扫描窄字段，只有片名命中的行才读取大播放串，避免对榜单逐条全表 LIKE。

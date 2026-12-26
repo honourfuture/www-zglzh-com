@@ -1105,6 +1105,7 @@ function mac_get_mid($controller)
     $controller=strtolower($controller);
     $arr = [
         'vod'     => 1,
+        'kw'      => 1,
         'art'     => 2,
         'topic'   => 3,
         'comment' => 4,
@@ -1124,7 +1125,7 @@ function mac_get_aid($controller,$action='')
     $action=strtolower($action);
     $key = $controller.'/'.$action;
 
-    $arr=['index'=>1,'map'=>2,'rss'=>3,'gbook'=>4,'comment'=>5,'user'=>6,'label'=>7,'vod'=>10,'art'=>20,'topic'=>30,'actor'=>80,'role'=>90,'plot'=>100,'website'=>110];
+    $arr=['index'=>1,'map'=>2,'rss'=>3,'gbook'=>4,'comment'=>5,'user'=>6,'label'=>7,'vod'=>10,'kw'=>19,'art'=>20,'topic'=>30,'actor'=>80,'role'=>90,'plot'=>100,'website'=>110];
     $res = $arr[$controller];
 
     // https://github.com/magicblack/maccms10/issues/960

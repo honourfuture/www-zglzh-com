@@ -52,10 +52,11 @@ final class LongtailRefresh
         if (!preg_match('/^[a-zA-Z0-9_.-]+$/D', $flag)) {
             throw new RuntimeException('cache_flag 为空或包含非法字符，拒绝清缓存');
         }
-        // Vod.php 的列表、详情缓存和 All.php 的 PC/WAP 页缓存。不要删除同站采集断点或其他站点的键。
+        // 列表和详情数据键只有站点标识。整页键额外限定主站和移动站的 Host。
         $tag = preg_quote($flag, '~');
         $pattern = '~^' . preg_quote($prefix, '~') . '(?:' . $tag . '_(?:[a-f0-9]{32}$|vod_detail_)'
-            . '|[a-zA-Z0-9.\-:\[\]]+_[01]_' . $tag . '_(?:index/index|vod/detail)_)~D';
+            . '|(?i:(?:(?:www|m)\.)?zglzh\.com)(?::[0-9]+)?_[01]_' . $tag
+            . '_(?:index/index|vod/detail|kw/index|rss/(?:index|baidu|google))_)~D';
         $cursor = '0';
         $deleted = 0;
         do {
@@ -80,13 +81,16 @@ final class LongtailRefresh
     {
         $options = [
             CURLOPT_URL=>'https://www.zglzh.com/api.php/timming/index?name=bb&enforce=1',
+            // 直连本机 Nginx，保留站点域名用于 Host、SNI 与证书校验。
+            CURLOPT_RESOLVE=>['www.zglzh.com:443:127.0.0.1'], CURLOPT_IPRESOLVE=>CURL_IPRESOLVE_V4,
+            CURLOPT_PROXY=>'', CURLOPT_NOPROXY=>'*',
             CURLOPT_USERAGENT=>'Zglzh-Scheduler/1.0', CURLOPT_RETURNTRANSFER=>true,
             CURLOPT_CONNECTTIMEOUT=>5, CURLOPT_TIMEOUT=>90, CURLOPT_MAXFILESIZE=>65536,
             CURLOPT_FOLLOWLOCATION=>false, CURLOPT_SSL_VERIFYHOST=>2, CURLOPT_SSL_VERIFYPEER=>true,
         ];
         $start = time();
         if ($transport) {
-            [$status,$body] = $transport($options);
+            [$status,$body,$error] = $transport($options) + [2=>''];
         } else {
             $curl = curl_init();
             if (!curl_setopt_array($curl, $options)) {
@@ -94,13 +98,21 @@ final class LongtailRefresh
             }
             $body = curl_exec($curl);
             $status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+            $error = curl_error($curl);
             curl_close($curl);
         }
         // bb 被关闭也可能返回 200，且 Make::index() 写入失败仍会输出链接。
         clearstatcache(true, $index);
         if ($status !== 200 || !$body || strpos($body, 'href="/index.html"') === false
             || !is_file($index) || !filesize($index) || filemtime($index) < $start) {
-            throw new RuntimeException("静态首页重建未确认，HTTP {$status}，请核对 bb 任务、WAF 与 index.html");
+            $message = "静态首页重建未确认，HTTP {$status}";
+            if ($error !== '') {
+                // 只保留简短单行原因，省略路径、凭据、URL 及响应正文。
+                $reason = preg_split('~[^\x20-\x7e]|\S*[/\\\\@=?]|\b(?:authorization|cookie|bearer|token|password)\b~i',
+                    $error, 2)[0];
+                $message .= '，cURL ' . (trim(substr($reason, 0, 160)) ?: '传输失败');
+            }
+            throw new RuntimeException($message . '，请核对 bb 任务、WAF 与 index.html');
         }
     }
 }

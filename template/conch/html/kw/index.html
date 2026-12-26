@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+{include file="public/meta"}
+<title>{$term.keyword|htmlspecialchars} - {if $term.intent=='watch'}播放线路与相关电影{elseif $term.intent=='info'}影片资料与延伸片单{else/}选片指南与相关推荐{/if} - {$maccms.site_name|htmlspecialchars}</title>
+<meta name="keywords" content="{$keywords|htmlspecialchars}" />
+<meta name="description" content="{$description|htmlspecialchars}" />
+{include file="public/include"}
+</head>
+<body>
+{include file="public/head"}
+<main id="conch-content" class="conch-content hl-kw">
+    <div class="conch-ctwrap container">
+        <nav class="hl-crumbs-list hl-crumbs-all hl-lc-1" aria-label="当前位置">
+            <a class="hl-crumb-item" href="{$maccms.path|htmlspecialchars}">首页</a>
+            <a class="hl-crumb-item" href="{$categoryUrl|htmlspecialchars}">{$categoryName|htmlspecialchars}</a>
+            <span class="hl-crumb-item" aria-current="page">{$term.keyword|htmlspecialchars}</span>
+        </nav>
+        {php}
+        $kwFacts = array_filter([$obj['vod_year'], $obj['vod_area'], $obj['vod_class']]);
+        $kwCast = preg_split('/[,，、;；\/／|]+/u', (string)$obj['vod_actor'], -1, PREG_SPLIT_NO_EMPTY);
+        $kwActors = $term['intent'] === 'info' || count($kwCast) <= 6
+            ? implode('、', $kwCast) : implode('、', array_slice($kwCast, 0, 6)) . '等';
+        {/php}
+        <article class="hl-kw-lead hl-row-box">
+            <header>
+                <h1>{$term.keyword|htmlspecialchars}</h1>
+                {notempty name="guide"}<p>{$guide|htmlspecialchars}</p>{/notempty}
+            </header>
+            <div class="hl-kw-cover hl-bg-subs">
+                {notempty name="obj.vod_pic"}
+                <img src="{$obj.vod_pic|mac_url_img|htmlspecialchars}" alt="《{$obj.vod_name|htmlspecialchars}》海报" width="240" height="348" />
+                {else/}<span>暂无海报</span>{/notempty}
+            </div>
+            <div class="hl-kw-film">
+                <h2>{$obj.vod_name|htmlspecialchars}</h2>
+                {notempty name="kwFacts"}<p>{:htmlspecialchars(implode(' / ', $kwFacts))}</p>{/notempty}
+                <p>{if $obj.display_score gt 0 && !empty($obj['score_source'])}
+                    {$obj.score_source|htmlspecialchars}评分 <strong class="hl-text-conch">{$obj.display_score|htmlspecialchars}</strong>
+                {else/}暂无评分{/if}</p>
+            </div>
+            <div class="hl-kw-copy">
+                {if $term.intent=='watch'}
+                <h3>播放线路</h3>
+                {notempty name="sources"}
+                <ul class="hl-kw-notes hl-text-site">
+                    {foreach name="sources" item="kwSource"}<li>{$kwSource|htmlspecialchars}</li>{/foreach}
+                </ul>
+                {else/}<p>暂无可用播放线路</p>{/notempty}
+                {elseif $term.intent=='combo' && !empty($conditions)}
+                <h3>选片条件</h3>
+                <ul class="hl-kw-notes hl-text-site">
+                    {foreach name="conditions" item="kwCondition"}<li>{$kwCondition|htmlspecialchars}</li>{/foreach}
+                </ul>
+                {elseif $term.intent=='info'}
+                <h3>剧情与演职员</h3>
+                {/if}
+                <dl>
+                    {if $term.intent=='info' && !empty($obj['vod_pubdate'])}<dt>上映</dt><dd>{$obj.vod_pubdate|htmlspecialchars}</dd>{/if}
+                    {notempty name="obj.vod_director"}<dt>导演</dt><dd>{$obj.vod_director|htmlspecialchars}</dd>{/notempty}
+                    {notempty name="kwActors"}<dt>主演</dt><dd>{$kwActors|htmlspecialchars}</dd>{/notempty}
+                    <dt>剧情</dt><dd>{$obj.vod_content|mac_default='暂无剧情简介'|htmlspecialchars}</dd>
+                </dl>
+            </div>
+            <div class="hl-kw-actions">
+                {notempty name="playUrl"}<a class="hl-btn-gradient" href="{$playUrl|htmlspecialchars}"><i class="iconfont hl-icon-shipin" aria-hidden="true"></i> 立即播放</a>{/notempty}
+                <a class="hl-bg-subs" href="{$detailUrl|htmlspecialchars}">影片详情</a>
+            </div>
+        </article>
+
+        {notempty name="related"}
+        <section class="hl-row-box">
+            <div class="hl-rb-head clearfix">
+                <h2 class="hl-rb-title">{if $term.intent=='watch'}接着看{elseif $term.intent=='combo'}相关片单{else/}关联电影{/if}</h2>
+            </div>
+            <ul class="hl-kw-picks hl-kw-cols-{if count($related)<=8}4{elseif count($related)<=10}5{else/}6{/if}">
+                {foreach name="related" item="kwFilm"}
+                <li>
+                    <a href="{$kwFilm.url|htmlspecialchars}">
+                        <div class="hl-kw-cover hl-bg-subs">
+                            {notempty name="kwFilm.vod_pic"}
+                            <img src="{$kwFilm.vod_pic|mac_url_img|htmlspecialchars}" alt="" loading="lazy" width="200" height="290" />
+                            {else/}<span>暂无海报</span>{/notempty}
+                            {notempty name="kwFilm.vod_year"}<small>{$kwFilm.vod_year|htmlspecialchars}</small>{/notempty}
+                        </div>
+                        <div class="hl-item-text">
+                            <h3 class="hl-item-title hl-lc-2">{$kwFilm.vod_name|htmlspecialchars}</h3>
+                            {if $kwFilm.display_score gt 0 && !empty($kwFilm['score_source'])}
+                            <p>{$kwFilm.score_source|htmlspecialchars} <strong class="hl-text-conch">{$kwFilm.display_score|htmlspecialchars}</strong></p>
+                            {/if}
+                            {notempty name="kwFilm.reason"}<p>{$kwFilm.reason|htmlspecialchars}</p>{/notempty}
+                        </div>
+                    </a>
+                </li>
+                {/foreach}
+            </ul>
+        </section>
+        {/notempty}
+
+        {notempty name="sameLinks"}
+        <section class="hl-row-box hl-movie-searches">
+            <div class="hl-rb-head clearfix"><h2 class="hl-rb-title">这部电影的其他看点</h2></div>
+            <ul>
+                {foreach name="sameLinks" item="kwHref" key="kwText"}
+                <li><a class="hl-bg-subs" href="{$kwHref|htmlspecialchars}">{$kwText|htmlspecialchars}</a></li>
+                {/foreach}
+            </ul>
+        </section>
+        {/notempty}
+        {notempty name="hotLinks"}
+        <section class="hl-row-box hl-movie-searches">
+            <div class="hl-rb-head clearfix"><h2 class="hl-rb-title">热门电影搜索</h2></div>
+            <ul>
+                {foreach name="hotLinks" item="kwHref" key="kwText"}
+                <li><a class="hl-bg-subs" href="{$kwHref|htmlspecialchars}">{$kwText|htmlspecialchars}</a></li>
+                {/foreach}
+            </ul>
+        </section>
+        {/notempty}
+    </div>
+</main>
+{include file="public/foot"}
+</body>
+</html>

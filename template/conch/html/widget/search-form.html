@@ -12,11 +12,11 @@
 {if$conch['theme']['search']['select']==1}
 <div class="hl-alert-box hl-ss-box hl-bg-site hl-fadeIn">
    <div class="hl-ss-item">
-        {if in_array(a, explode(',',$conch['theme']['search']['filter']))}
+        {if in_array('a', explode(',',$conch['theme']['search']['filter']))}
         <span class="hl-text-site hl-text-hover" data-mid="1" data-action="{:mac_url('vod/search')}">视频</span>{/if}
-        {if in_array(b, explode(',',$conch['theme']['search']['filter']))}
+        {if in_array('b', explode(',',$conch['theme']['search']['filter']))}
         <span class="hl-text-site hl-text-hover" data-mid="2" data-action="{:mac_url('art/search')}">文章</span>{/if}
-        {if in_array(c, explode(',',$conch['theme']['search']['filter']))}
+        {if in_array('c', explode(',',$conch['theme']['search']['filter']))}
         <span class="hl-text-site hl-text-hover" data-mid="8" data-action="{:mac_url('actor/search')}">明星</span>{/if}
    </div>
 </div>{/if}

@@ -24,7 +24,7 @@
 {/if}
 
 {if$obj.vod_actor!=''&&$conch['theme']['relactor']['btn']==1}
-{maccms:actor num="1" order="desc" name="'.$obj[vod_actor].'" id="vo1"}
+{maccms:actor num="1" order="desc" name="'.$obj['vod_actor'].'" id="vo1"}
 {if condition="$vo1.actor_name neq ''"}
 {if$maccms.aid==14}
 <div class="hl-row-box hl-rb-relactor hl-swiper-item clearfix">
@@ -34,7 +34,7 @@
     <div class="row">
         <div class="hl-list-wrap hl-tabs-swiper">
             <ul class="hl-actor-list swiper-wrapper clearfix">
-                {maccms:actor num="6" order="'.($conch['theme']['relactor']['order1']).'" by="'.($conch['theme']['relactor']['by1']).'" name="'.$obj[vod_actor].'" id="vo"}
+                {maccms:actor num="6" order="'.($conch['theme']['relactor']['order1']).'" by="'.($conch['theme']['relactor']['by1']).'" name="'.$obj['vod_actor'].'" id="vo"}
                 <li class="hl-list-item hl-col-xs-3 hl-col-sm-2 hl-slide-swiper">
                 {include file="widget/actor-item-sm"}
                 </li>
@@ -52,7 +52,7 @@
         <div class="row">
             <div class="hl-list-wrap hl-tabs-swiper">
             <ul class="hl-actor-list hl-actor-sm hl-tabs swiper-wrapper clearfix">
-                {maccms:actor num="6" order="'.($conch['theme']['relactor']['order1']).'" by="'.($conch['theme']['relactor']['by1']).'" name="'.$obj[vod_actor].'"}
+                {maccms:actor num="6" order="'.($conch['theme']['relactor']['order1']).'" by="'.($conch['theme']['relactor']['by1']).'" name="'.$obj['vod_actor'].'"}
                 <li class="hl-col-xs-5 hl-col-sm-3 hl-col-lg-20w hl-tabs-btn{if$key==1} active{/if} hl-slide-swiper">
                     {include file="widget/actor-item-sm"}
                 </li>
@@ -61,7 +61,7 @@
             </div>
         </div>
         <div class="row">
-            {maccms:actor num="6" order="'.($conch['theme']['relactor']['order1']).'" by="'.($conch['theme']['relactor']['by1']).'" name="'.$obj[vod_actor].'" id="vo1" key="key1"}
+            {maccms:actor num="6" order="'.($conch['theme']['relactor']['order1']).'" by="'.($conch['theme']['relactor']['by1']).'" name="'.$obj['vod_actor'].'" id="vo1" key="key1"}
             <div class="hl-list-wrap hl-list-swiper2 hl-tabs-box" style="display: {if condition="$key1 eq 1"}block{else}none{/if};">
                 <ul class="hl-vod-list hl-fadeIn swiper-wrapper clearfix">
                 {maccms:vod num="10" type="all" actor="'.$vo1['actor_name'].'" order="'.($conch['theme']['relactor']['order2']).'" by="'.($conch['theme']['relactor']['by2']).'"}
