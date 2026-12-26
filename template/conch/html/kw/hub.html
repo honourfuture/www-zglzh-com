@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+{include file="module/seo-meta"}
+</head>
+<body>
+{include file="public/head"}
+<main class="conch-content hl-kw" id="conch-content">
+    <div class="conch-ctwrap container">
+        {include file="module/seo-crumbs"}
+        <header class="hl-row-box">
+            <h1>{$heading|htmlspecialchars}</h1>
+            <p>{$description|htmlspecialchars}</p>
+            {notempty name="hasTag"}<a class="hl-text-conch" href="{$maccms.path|htmlspecialchars}tag/">全部影视标签 &rsaquo;</a>{/notempty}
+        </header>
+        {include file="module/seo-links"}
+    </div>
+</main>
+{include file="public/foot"}
+</body>
+</html>

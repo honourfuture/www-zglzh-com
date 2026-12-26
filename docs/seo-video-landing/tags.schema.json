@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "猪锅锅影视离线标签候选批次",
+  "type": "array",
+  "minItems": 1,
+  "maxItems": 100,
+  "uniqueItems": true,
+  "items": { "$ref": "#/$defs/tag" },
+  "$defs": {
+    "phrase": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[^<>\\r\\n]+$" },
+    "terms": {
+      "type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true,
+      "items": { "$ref": "#/$defs/phrase" }
+    },
+    "rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "roots": {
+          "type": "array", "minItems": 2, "maxItems": 4, "uniqueItems": true,
+          "items": { "type": "integer", "enum": [1, 2, 3, 4] }
+        },
+        "genre_any": { "$ref": "#/$defs/terms" },
+        "area_any": { "$ref": "#/$defs/terms" },
+        "actor_any": { "$ref": "#/$defs/terms" },
+        "director_any": { "$ref": "#/$defs/terms" },
+        "name_contains_any": { "$ref": "#/$defs/terms" },
+        "year_min": { "type": "integer", "minimum": 1888, "maximum": 2100 },
+        "year_max": { "type": "integer", "minimum": 1888, "maximum": 2100 },
+        "score_min": { "type": "number", "minimum": 7, "maximum": 10 },
+        "ongoing": { "const": true },
+        "hot_days": { "type": "integer", "enum": [7, 30] }
+      }
+    },
+    "tag": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tag_name", "slug", "aliases", "category_id", "match_rules", "seo_title", "seo_keywords", "seo_description", "intro", "faq", "priority"],
+      "properties": {
+        "tag_name": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "slug": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*$", "not": { "enum": ["index", "detail", "hub", "page", "rss"] } },
+        "aliases": { "$ref": "#/$defs/terms", "minItems": 2, "maxItems": 5 },
+        "category_id": { "type": "integer", "enum": [0, 1, 2, 3, 4] },
+        "match_rules": { "$ref": "#/$defs/rules" },
+        "seo_title": { "type": "string", "minLength": 12, "maxLength": 55 },
+        "seo_keywords": { "$ref": "#/$defs/terms", "minItems": 3, "maxItems": 6 },
+        "seo_description": { "type": "string", "minLength": 45, "maxLength": 130 },
+        "intro": { "type": "string", "minLength": 150, "maxLength": 250 },
+        "faq": {
+          "type": "array", "minItems": 2, "maxItems": 3, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["question", "answer"],
+            "properties": {
+              "question": { "type": "string", "minLength": 4, "maxLength": 80 },
+              "answer": { "type": "string", "minLength": 15, "maxLength": 240 }
+            }
+          }
+        },
+        "priority": { "type": "integer", "minimum": 1, "maximum": 100 }
+      },
+      "if": { "properties": { "category_id": { "const": 0 } } },
+      "then": { "properties": { "match_rules": { "required": ["roots"], "minProperties": 2 } } },
+      "else": { "properties": { "match_rules": { "not": { "required": ["roots"] } } } }
+    }
+  }
+}

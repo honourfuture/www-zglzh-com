@@ -1,0 +1,20 @@
+{include file="public/meta"}
+<title>{$title|htmlspecialchars} - {$maccms.site_name|htmlspecialchars}</title>
+<meta name="keywords" content="{$keywords|htmlspecialchars}">
+<meta name="description" content="{$description|htmlspecialchars}">
+{notempty name="noindex"}<meta name="robots" content="noindex,follow">{/notempty}
+<meta property="og:type" content="website">
+<meta property="og:title" content="{$title|htmlspecialchars}">
+<meta property="og:description" content="{$description|htmlspecialchars}">
+<meta property="og:url" content="{$canonicalUrl|htmlspecialchars}">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{$title|htmlspecialchars}">
+<meta name="twitter:description" content="{$description|htmlspecialchars}">
+{include file="public/include"}
+<style>
+.conch-content.hl-kw header.hl-row-box p,.conch-content.hl-kw #faq p{max-width:62em;line-height:1.9;margin:10px 0 18px}
+.conch-content.hl-kw .hl-vod-list.hl-kw-picks .hl-item-text{height:auto}
+.conch-content.hl-kw nav a[aria-current="true"]{font-weight:700;text-decoration:underline;text-underline-offset:4px}
+.conch-content.hl-kw .hl-kw-picks a:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+</style>
+{empty name="noindex"}<script type="application/ld+json">{php}echo $jsonLd;{/php}</script>{/empty}

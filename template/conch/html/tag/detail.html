@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+{include file="module/seo-meta"}
+</head>
+<body>
+{include file="public/head"}
+<main class="conch-content hl-kw" id="conch-content">
+    <div class="conch-ctwrap container">
+        {include file="module/seo-crumbs"}
+        <header class="hl-row-box">
+            <h1>{$heading|htmlspecialchars}</h1>
+            {notempty name="intro"}<p>{$intro|htmlspecialchars}</p>{else/}<p>{$description|htmlspecialchars}</p>{/notempty}
+        </header>
+        <section class="hl-row-box">
+            <div class="hl-rb-head clearfix">
+                <h2 class="hl-rb-title">片单</h2>
+            </div>
+            <nav class="hl-movie-searches" aria-label="片单排序">
+                <ul>
+                    {foreach name="sorts" item="sortLink"}
+                    <li><a class="hl-bg-subs" href="{$sortLink.url|htmlspecialchars}"{if $sortLink.active} aria-current="true"{/if}>{$sortLink.label|htmlspecialchars}</a></li>
+                    {/foreach}
+                </ul>
+            </nav>
+            <ul class="hl-vod-list hl-kw-picks hl-kw-cols-6">
+                {foreach name="films" item="film" key="filmNo"}
+                <li>
+                    <a href="{$film.url|htmlspecialchars}">
+                        <div class="hl-kw-cover hl-bg-subs">
+                            {notempty name="film.vod_pic"}
+                            <img src="{$film.vod_pic|mac_url_img|htmlspecialchars}" width="200" height="290"
+                                 alt="《{$film.vod_name|htmlspecialchars}》海报"{if $filmNo gt 3} loading="lazy"{/if}>
+                            {else/}<span>暂无海报</span>{/notempty}
+                            {notempty name="film.vod_year"}<small>{$film.vod_year|htmlspecialchars}</small>{/notempty}
+                        </div>
+                        <div class="hl-item-text">
+                            <h3 class="hl-item-title hl-lc-2">{$film.vod_name|htmlspecialchars}</h3>
+                            <p>{if $film.display_score gt 0 && !empty($film['score_source'])}
+                                {$film.score_source|htmlspecialchars} <strong class="hl-text-conch">{$film.display_score|htmlspecialchars}</strong>
+                            {else/}暂无评分{/if}</p>
+                        </div>
+                    </a>
+                </li>
+                {/foreach}
+            </ul>
+            {notempty name="pager"}
+            <nav class="hl-movie-searches" aria-label="片单翻页">
+                <p>第 {$pageNo|intval} / {$pages|intval} 页</p>
+                <ul>
+                    {foreach name="pager" item="navLink"}
+                    <li><a class="hl-bg-subs" href="{$navLink.url|htmlspecialchars}">{$navLink.label|htmlspecialchars}</a></li>
+                    {/foreach}
+                </ul>
+            </nav>
+            {/notempty}
+        </section>
+        {notempty name="faq"}
+        <section id="faq" class="hl-row-box">
+            <div class="hl-rb-head clearfix"><h2 class="hl-rb-title">选片问答</h2></div>
+            {foreach name="faq" item="qa"}
+            <h3>{$qa.question|htmlspecialchars}</h3>
+            <p>{$qa.answer|htmlspecialchars}</p>
+            {/foreach}
+        </section>
+        {/notempty}
+        {include file="module/seo-links"}
+    </div>
+</main>
+{include file="public/foot"}
+</body>
+</html>

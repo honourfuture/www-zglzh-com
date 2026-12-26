@@ -17,7 +17,7 @@ class VodLongtail extends Base
         return preg_match('/^[a-f0-9]{40}$/D', $slug) ? MAC_PATH . 'kw/' . $slug . '.html' : '';
     }
 
-    private static function canPublish(array $vod)
+    public static function canPublish(array $vod)
     {
         return !empty($vod['vod_status']) && empty($vod['vod_lock']) && empty($vod['vod_copyright'])
             && empty($vod['vod_pwd']) && empty($vod['vod_pwd_play']) && empty($vod['vod_jumpurl']);
@@ -27,6 +27,12 @@ class VodLongtail extends Base
     public static function publicTypes(array $types)
     {
         $guest = empty($GLOBALS['config']['user']['status']) ? null : (model('Group')->getCache()[1] ?? []);
+        return self::filterPublicTypes($types, $guest);
+    }
+
+    // CLI 直接读取游客组，不初始化前台会话或写入站点缓存。null 仅表示会员模块已关闭。
+    public static function filterPublicTypes(array $types, ?array $guest)
+    {
         return array_filter($types, static function ($type) use ($guest) {
             $id = $type['type_id'];
             return (int)($type['type_status'] ?? 1) === 1 && ($guest === null ||

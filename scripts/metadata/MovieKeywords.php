@@ -20,7 +20,7 @@ final class MovieKeywords
         return mb_strtolower(preg_replace('/[^\p{L}\p{N}]+/u', '', self::normalize($text)), 'UTF-8');
     }
 
-    private static function blocked(string $key): bool
+    public static function blocked(string $key): bool
     {
         static $site, $extra, $words;
         if (!isset($site)) {

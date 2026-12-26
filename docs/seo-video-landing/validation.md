@@ -1,0 +1,116 @@
+# 变更与验证记录 · 2026-12-27
+
+[回方案首页](README.md) · [生成与准入规范](02-generation.md) · [DDL 与 PHP 文件清单](03-backend.md) · [全部展示位](05-kw-rollout.md)
+
+## 范围
+
+基于 `0656346`，新增离线候选 20＋50 条、JSON Schema、三张表 DDL、只读 PHP 脚本、规则与视图工具、7 份海螺模板、两个回归测试和设计文档。把 `VodLongtail::canPublish` 和 `MovieKeywords::blocked` 的可见性改为 public，并将 `publicTypes` 内已有的游客条件提取为可传入游客组的纯过滤方法。没有接管路由、改写 SEO 配置、创建持久表、修改视频、同步生产词池或上线入口。
+
+## 实际预检
+
+北京时间 `2026-12-27T03:27:28+08:00`，本机 MySQL 5.7.26-log 只读扫描已发布 123,727 行。电影 64,927、剧集 35,918、综艺 9,222、动漫 13,660。扫描按 500 条取资料，在全部规则间共用 39,132 次入围记录的线路检查。不同标签可命中同一作品，不能累加各行当成总站片量。
+
+- 70 个候选中，**69 个达到至少 6 部去重作品的数量门槛**。首批 19/20，额外 50/50，额外一组每个主题 20–3,652 部。没有一对触发同批同分类 0.70 的集合复核线。“国产在更剧集”缺少近期有效更新证据，保留待审。镜像的最晚 `vod_time` 为 2026-12-02，不能由此推断生产站没有在更剧。
+- 跨类“宫崎骏执导作品”去重 14 部，其中电影 1、动漫 13。限定电影会落到阈值以下。“周星驰出演作品”从 151 条可见记录归并到 73 部，其中电影 61、剧集 12。“高分悬疑影视”电影 226、剧集 832。以上只代表本次数据匹配。
+- 本机缺少 `vod_signal`、`vod_longtail`。评分只走有效豆瓣分和无分分支，另用离线样例检查 TMDB 回退。未读取生产榜单、生产长尾词状态、实际拉流与支付结果。既有 `vod_search` 的检索缓存命中只有少数主词或别名可精确对应，且会定期清理，无法证明全网搜索量或排名。
+- “候选”表明通过现场规则，正式发布前还需核验题材准确性、影片身份、系列归属、剧集新鲜度、合规及同站竞争。数据优先级仅供选题。公开前在目标库重跑，建议每类先选 2 页，并分别与原频道和专题比对。
+
+## 已执行验证
+
+8 个变更 PHP 文件语法检查通过。方案目录内 85 个本地链接均可解析，7 段 PHP 示例语法通过。PHP 7.4 与 8.2 均通过下列两项新增测试和四项原有回归。
+
+| 方法 | 结果 |
+|---|---|
+| Python 3.12、`jsonschema.Draft202012Validator` 校验 Schema 和两份实例，合并后再验，解析时拒绝重复对象键 | 20＋50 条通过。70 个唯一标题、70 个唯一描述、140 组 FAQ。导语 174–194 字符，逐条至少 150 个汉字 |
+| 逐字段去标点、空白后按字符 5-gram 计算两两 Jaccard，FAQ 按每条标签的问答顺序连接 | 导语最大 0.0187，描述 0.0732，FAQ 0.0203。此检查只能发现字面复写 |
+| `php74 scripts/preview-video-tags.php --validate docs/seo-video-landing/examples-20.json docs/seo-video-landing/extra-50.json` | 返回 `validated=70`，主词、别名、规则、字数和项目屏蔽词通过 |
+| `php74 -d display_errors=stderr scripts/preview-video-tags.php docs/seo-video-landing/examples-20.json docs/seo-video-landing/extra-50.json` | 只读预检通过，明细见下表 |
+| `php74 scripts/tests/video-tags.php` | 通过。含违规条件、5 部待审、相似复核、重复合并、权限、时间/分数、路由兼容、200/301/404 决策、分页、排序、转义、JSON-LD 与两种 XML 片段 |
+| `php74 scripts/tests/video-tag-ddl.php --local-temp` | 通过。本机连接级临时表，无持久表。验证三种顺序、正反查、别名唯一、历史版本隔离、事务切换和回滚 |
+| `php74 scripts/tests/movie-keywords.php`、`longtail-refresh.php`、`longtail-template.php`、`source-refresh.php`（同目录） | 通过。60 个电影关键词检查、整页缓存选择、模拟首页回源、旧模板和采集断点隔离 |
+
+本机 PHP 7.4.3 启动时提示 Redis 扩展重复加载。测试均正常退出，自动读取 JSON 时应将启动警告送到标准错误。框架文档查询服务连接失败，框架路由与模板行为通过仓库中的 ThinkPHP 5.0.24 源码和实际测试核对。
+
+**验证边界。** 前台测试使用实际路由表加拟接入规则，编译全模板，隔离公共主题安装和真实导航后渲染正文。状态码为决策函数测试，XML 为片段解析。未在公网注册 URL，未做生产 HTTP、移动设备实机、真实 Redis 失效、静态首页和全量 Sitemap 回源。上线后逐项按[第 5 章](05-kw-rollout.md)验收，尤其验证两端显示、不同标签缓存隔离、最新权限、列表失效、过期 301 与错误 404、排序 noindex 和页面收录。
+
+## 按原 JSON 顺序的预检清单
+
+### [首批 20 个](examples-20.json)
+
+| 类别 | 主词 | slug | 编辑优先级 | 合格记录 | 去重作品 | 预检 |
+|---|---|---|---:|---:|---:|---|
+| 电影 | 香港动作电影 | `hongkong-action-movies` | 92 | 2069 | 1484 | 候选 |
+| 电影 | 美国科幻电影 | `american-sci-fi-movies` | 91 | 1972 | 1591 | 候选 |
+| 电影 | 国产喜剧电影 | `mainland-comedy-movies` | 94 | 2835 | 2474 | 候选 |
+| 电影 | 九十年代爱情电影 | `nineties-romance-movies` | 76 | 889 | 749 | 候选 |
+| 跨类 | 宫崎骏执导作品 | `miyazaki-directed-works` | 83 | 16 | 14 | 候选 |
+| 剧集 | 国产悬疑剧 | `mainland-mystery-dramas` | 96 | 1036 | 881 | 候选 |
+| 剧集 | 韩国爱情剧 | `korean-romance-dramas` | 91 | 893 | 783 | 候选 |
+| 剧集 | 日本推理剧 | `japanese-detective-dramas` | 80 | 23 | 17 | 候选 |
+| 剧集 | 古装电视剧 | `costume-dramas` | 95 | 2691 | 2056 | 候选 |
+| 剧集 | 国产在更剧集 | `mainland-ongoing-dramas` | 87 | 0 | 0 | 待审 |
+| 综艺 | 大陆真人秀 | `mainland-reality-shows` | 86 | 3379 | 2789 | 候选 |
+| 综艺 | 音乐综艺 | `music-variety-shows` | 88 | 608 | 507 | 候选 |
+| 综艺 | 韩国综艺 | `korean-variety-shows` | 91 | 889 | 693 | 候选 |
+| 综艺 | 脱口秀综艺 | `talk-and-standup-shows` | 82 | 666 | 529 | 候选 |
+| 动漫 | 国产奇幻动漫 | `mainland-fantasy-animation` | 90 | 688 | 587 | 候选 |
+| 动漫 | 日本热血动漫 | `japanese-spirited-anime` | 84 | 26 | 26 | 候选 |
+| 动漫 | 冒险动漫 | `adventure-animation` | 85 | 1955 | 1745 | 候选 |
+| 动漫 | 校园动漫 | `school-life-animation` | 83 | 53 | 52 | 候选 |
+| 跨类 | 高分悬疑影视 | `high-rated-mysteries` | 89 | 1376 | 1058 | 候选 |
+| 跨类 | 周星驰出演作品 | `stephen-chow-on-screen` | 90 | 151 | 73 | 候选 |
+
+### [追加 50 个](extra-50.json)
+
+| 类别 | 主词 | slug | 编辑优先级 | 合格记录 | 去重作品 | 预检 |
+|---|---|---|---:|---:|---:|---|
+| 电影 | 韩国犯罪电影 | `korean-crime-films` | 93 | 268 | 228 | 候选 |
+| 电影 | 日本动画电影 | `japan-animated-films` | 96 | 105 | 93 | 候选 |
+| 电影 | 国产战争电影 | `chinese-war-films` | 89 | 632 | 548 | 候选 |
+| 电影 | 香港武侠电影 | `hong-kong-wuxia-films` | 84 | 276 | 220 | 候选 |
+| 电影 | 美国恐怖电影 | `american-horror-films` | 92 | 4152 | 3652 | 候选 |
+| 电影 | 法国爱情电影 | `french-romance-films` | 78 | 460 | 404 | 候选 |
+| 电影 | 印度喜剧电影 | `indian-comedy-films` | 81 | 380 | 311 | 候选 |
+| 电影 | 英国悬疑电影 | `british-mystery-films` | 83 | 246 | 217 | 候选 |
+| 电影 | 八十年代香港电影 | `hong-kong-eighties-films` | 80 | 1056 | 761 | 候选 |
+| 电影 | 成龙参演电影 | `jackie-chan-films` | 94 | 175 | 114 | 候选 |
+| 电影 | 张艺谋导演电影 | `zhang-yimou-films` | 88 | 36 | 29 | 候选 |
+| 电影 | 高分纪录片 | `high-rated-documentaries` | 89 | 107 | 103 | 候选 |
+| 电影 | 灾难电影 | `disaster-films` | 90 | 328 | 264 | 候选 |
+| 剧集 | 国产都市剧 | `china-urban-series` | 89 | 62 | 54 | 候选 |
+| 剧集 | 国产历史剧 | `china-history-series` | 85 | 501 | 462 | 候选 |
+| 剧集 | 香港犯罪剧 | `hong-kong-crime-series` | 92 | 354 | 146 | 候选 |
+| 剧集 | 韩国惊悚剧 | `korean-thriller-series` | 88 | 139 | 111 | 候选 |
+| 剧集 | 日本爱情剧 | `japan-romance-series` | 86 | 766 | 609 | 候选 |
+| 剧集 | 美国科幻剧 | `us-scifi-series` | 95 | 818 | 579 | 候选 |
+| 剧集 | 英国犯罪剧 | `british-crime-series` | 87 | 654 | 496 | 候选 |
+| 剧集 | 泰国爱情剧 | `thai-romance-series` | 86 | 761 | 614 | 候选 |
+| 剧集 | 台湾爱情剧 | `taiwan-romance-series` | 81 | 337 | 300 | 候选 |
+| 剧集 | 国产家庭剧 | `china-family-series` | 90 | 614 | 579 | 候选 |
+| 剧集 | 韩国奇幻剧 | `korean-fantasy-series` | 86 | 199 | 160 | 候选 |
+| 剧集 | 武侠电视剧 | `wuxia-series` | 93 | 694 | 456 | 候选 |
+| 剧集 | 高分美剧 | `high-rated-us-series` | 95 | 2618 | 1980 | 候选 |
+| 综艺 | 旅行综艺 | `travel-variety` | 91 | 173 | 122 | 候选 |
+| 综艺 | 恋爱综艺 | `dating-variety` | 97 | 142 | 110 | 候选 |
+| 综艺 | 美食综艺 | `food-variety` | 91 | 129 | 96 | 候选 |
+| 综艺 | 喜剧综艺 | `comedy-variety` | 92 | 336 | 320 | 候选 |
+| 综艺 | 舞蹈综艺 | `dance-variety` | 83 | 42 | 33 | 候选 |
+| 综艺 | 体育综艺 | `sports-variety` | 80 | 36 | 32 | 候选 |
+| 综艺 | 访谈综艺 | `interview-variety` | 78 | 28 | 20 | 候选 |
+| 综艺 | 春节联欢晚会 | `spring-festival-galas` | 85 | 204 | 180 | 候选 |
+| 综艺 | 奔跑吧系列综艺 | `keep-running-variety` | 95 | 30 | 25 | 候选 |
+| 综艺 | 推理综艺 | `detective-variety` | 94 | 111 | 75 | 候选 |
+| 综艺 | 台湾综艺 | `taiwan-variety` | 90 | 304 | 229 | 候选 |
+| 综艺 | 日本综艺 | `japanese-variety` | 87 | 86 | 80 | 候选 |
+| 动漫 | 日本恋爱动漫 | `japan-romance-anime` | 92 | 583 | 509 | 候选 |
+| 动漫 | 日本科幻动漫 | `japan-scifi-anime` | 89 | 751 | 678 | 候选 |
+| 动漫 | 日本运动动漫 | `japan-sports-anime` | 90 | 159 | 146 | 候选 |
+| 动漫 | 异世界动漫 | `otherworld-anime` | 96 | 118 | 99 | 候选 |
+| 动漫 | 日本悬疑动漫 | `japan-mystery-anime` | 88 | 237 | 217 | 候选 |
+| 动漫 | 国产武侠动漫 | `chinese-wuxia-animation` | 94 | 118 | 92 | 候选 |
+| 动漫 | 国产历史动漫 | `chinese-history-animation` | 84 | 62 | 51 | 候选 |
+| 动漫 | 美国喜剧动画 | `american-comedy-animation` | 82 | 724 | 681 | 候选 |
+| 动漫 | 高分日本动漫 | `japan-high-rated-anime` | 97 | 2022 | 1752 | 候选 |
+| 动漫 | 名侦探柯南系列动漫 | `conan-anime` | 97 | 45 | 42 | 候选 |
+| 动漫 | 国产动作动漫 | `chinese-action-animation` | 91 | 422 | 351 | 候选 |
+| 动漫 | 日本搞笑动漫 | `japan-comedy-anime` | 95 | 963 | 852 | 候选 |

@@ -1,0 +1,9 @@
+<nav class="hl-crumbs-list hl-crumbs-all hl-lc-1" aria-label="当前位置">
+    {foreach name="crumbs" item="crumb" key="crumbNo"}
+    {if $crumbNo == count($crumbs) - 1}
+    <span class="hl-crumb-item" aria-current="page">{$crumb.label|htmlspecialchars}</span>
+    {else/}
+    <a class="hl-crumb-item" href="{$crumb.url|htmlspecialchars}">{$crumb.label|htmlspecialchars}</a>
+    {/if}
+    {/foreach}
+</nav>

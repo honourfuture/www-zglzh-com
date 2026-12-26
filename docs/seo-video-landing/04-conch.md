@@ -1,0 +1,140 @@
+# 4　海螺模板、页面 SEO 与组件接线
+
+[回总览](README.md) · [后端契约](03-backend.md) · [全部展示位额度](05-kw-rollout.md)
+
+以下链接是完整 ThinkPHP 模板源文件。当前仓库仅新增模板，不启用入口。渲染方式与既有 [kw/index.html](../../template/conch/html/kw/index.html) 保持一致，保留海螺公共资源、导航和页脚。
+
+| 相对 `template/conch/html/` 的文件 | 服务端赋值和页面内容 |
+|---|---|
+| [tag/index.html](../../template/conch/html/tag/index.html) | `VideoLanding::hub('tag',$blocks) + ['hasKw'=>$hasKw]`。一个 H1，简介，电影、电视剧、综艺、动漫、跨类分区和有效热搜入口。70 条规模可列出全部准入主词 |
+| [tag/detail.html](../../template/conch/html/tag/detail.html) | `VideoLanding::detail($tag,$films,$page,$total,$sort,$blocks)`。面包屑、独立 H1、导语、排序、作品海报与评分、分页、可见 FAQ、相关片单和单片词 |
+| [kw/hub.html](../../template/conch/html/kw/hub.html) | `VideoLanding::hub('kw',$blocks) + ['hasTag'=>$hasTag]`。每类至多 12 个不同作品词、3 个相关标签，`more` 可回相应频道。其他有效词靠影片、片单和清单发现 |
+| [module/seo-meta.html](../../template/conch/html/module/seo-meta.html) | `title,keywords,description,canonicalUrl,jsonLd,noindex`。含 OG、X、样式、结构化数据和公共头资源。复用 [public/include.html](../../template/conch/html/public/include.html) 首行输出唯一 canonical |
+| [module/seo-crumbs.html](../../template/conch/html/module/seo-crumbs.html) | `crumbs` 数组，前项为站内锚点，末项用 `aria-current=page` |
+| [module/seo-links.html](../../template/conch/html/module/seo-links.html) | 所有位置共用 `seoBlocks`。沿用 `hl-row-box / hl-rb-head / hl-movie-searches`，无内容不输出空标题 |
+| [rss/tag.html](../../template/conch/html/rss/tag.html) | `tagItems` 为已核验的绝对规范网址与标题，`tagFeedMode` 决定输出 url 或 item |
+
+## 4.1　页面规则
+
+- 默认列表每页 24 部，最多 20 页。首屏优先回答“怎样选”，不堆砌同义词。标题在前台统一追加站名，描述中不虚构影片数量。实际排序和列表均由服务端输出。使用真实 `href`，不依赖点击事件加载主内容。
+- `/tag/hongkong-action-movies.html` 是第 1 页。`-1.html` 在标签有效时 301 去掉页码。`-2.html` 至 `-20.html` 在确有作品时 200 并自指规范地址。后续页标题和 H1 带页号，摘要列当页作品，不重复整段导语与 FAQ。页码为零、前导零、越界、空集合、错误扩展名均 404、noindex、no-store。参见 [Google 分页建议](https://developers.google.com/search/docs/specialty/ecommerce/pagination-and-incremental-page-loading)。
+- 排序仅认默认 `hot` 和 `?sort=score`、`?sort=new`。切换排序回到首屏，翻页保留 sort。非默认排序 `noindex,follow`，canonical 去查询串指向同页号默认序列，不进入 XML、不输出第二份 JSON-LD。保持可抓取，避免 robots 屏蔽排序页导致看不到 noindex。`mac_canonical_url` 会剥离查询串，因此不能靠它隔离缓存。追踪参数不参与身份判断。
+- JSON-LD 用 [VideoLanding](../../application/common/util/VideoLanding.php) 统一构建 `@graph`。`CollectionPage` 通过 `@id` 引用 `ItemList` 和 `BreadcrumbList`。ItemList 只列当前可见作品，位置从 1 开始。广场列实际分区链接。默认详情第一页有可见问答才输出 `FAQPage`，内容逐字一致。Google 已[停止展示 FAQ 富媒体搜索结果](https://developers.google.com/search/updates)，保留问答供用户阅读和机器理解。
+- 严禁直接插入模型返回的 HTML 或脚本。普通字段按上下文 HTML/XML 转义，JSON-LD 只允许后端 `json_encode` 配合 `JSON_HEX_*` 生成的结果。链接仅接受站点工具生成的允许路径，检查安装目录、协议、主机和控制字符。封面沿用 `mac_url_img`，只放审核过的站内或可信图片地址。体裁、标题、年份、来源缺失时隐藏相应字段。缺分显示“暂无评分”。
+- 卡片复用 `hl-vod-list hl-kw-picks hl-kw-cols-6` 响应式网格、固定比例海报和真实详情链接。前四张不延迟，后续按浏览器懒加载，留出图片空间。排序标记当前态，面包屑和分页有导航名。禁止替换为默认可能引用采集标签或旧随机评分的卡片。
+
+## 4.2　挂载接口示例
+
+`SeoLinks` 是拟增模型，统一执行相关性、实时验证、去重、稳定轮换和限额。接口只返回展示值，模型侧生成站内地址。下面模拟“本片命中标签”及“本片其他看点”，示例假设上游已核验本片、标签和词。
+
+```php
+$seoBlocks = [
+    [
+        'title'=>'本片标签',
+        'links'=>[['label'=>$hit['tag_name'], 'url'=>VideoLanding::tagPath($hit['slug'])]],
+        'more'=>['label'=>'全部标签','url'=>MAC_PATH . 'tag/'],
+    ],
+    [
+        'title'=>'本片其他看点',
+        'links'=>[['label'=>$term['keyword'], 'url'=>VodLongtail::url($term['slug'])]],
+        'more'=>['label'=>'热搜广场','url'=>MAC_PATH . 'kw/'],
+    ],
+];
+```
+
+部署时先用软开关控制展示位，两个广场是否存在分别判断。`more` 无目标传 `[]`。输出后重置变量，避免同一模板后续 include 误用前一块。已有的 `$movieLinks` 为“锚文本 ⇒ URL”关联数组，适配时转为 `[['label'=>…, 'url'=>…]]`，不要重查同片。
+
+### 首页
+
+`index/index.html` 在 `module/hots` 之后替换现有长尾模块，静态生成和普通请求都执行模板。`$seoHomeEnabled` 由站点配置注入，静态任务也要有值。
+
+```html
+{if !empty($seoHomeEnabled)}
+    {php}$seoBlocks = model('SeoLinks')->blocks('home', []);{/php}
+    {notempty name="seoBlocks"}
+    <div class="container">{include file="module/seo-links"}</div>
+    {/notempty}
+    {php}unset($seoBlocks);{/php}
+{else/}
+    {php}$movieLinks = model('VodLongtail')->home();{/php}
+    {include file="module/movie-longtail"}
+{/if}
+```
+
+### 频道、筛选和详情
+
+`vod/type.html` 四个分支收口后挂在页脚前。`vod/show.html` 放在原 `widget/page` 外面并避开循环，已知筛选条件只传白名单，不将 `tag` 传入新引擎。`vod/detail.html` 头部继续取 `$movieTerms`，保留 `public/seos` 的原始回退。正文在原位置用开关切换，以下各行分别用于对应的文件。
+
+```php
+$seoBlocks = model('SeoLinks')->blocks('type', ['type_id'=>(int)$obj['type_id']]);
+
+$filters = array_intersect_key($param, array_flip(['area','year','class','lang','page']));
+$seoBlocks = model('SeoLinks')->blocks('show', ['type_id'=>(int)$obj['type_id'], 'filters'=>$filters]);
+
+$seoBlocks = model('SeoLinks')->blocks('detail', [
+    'vod_id'=>(int)$obj['vod_id'], 'type_id'=>(int)$obj['type_id'], 'own'=>$movieTerms['links'] ?? [],
+]);
+```
+
+### 播放、搜索和旧长尾页
+
+`vod/play.html` 只在已通过播放页权限检查的正文放模块。`vod/search.html` 在现有 `listCacheData` 之后沿用 `$results`，零结果条件与 `$__PAGING__.record_total` 一致。搜索输入只参与规范化后的精确匹配。`kw/index.html` 用控制器已核验的影片与当前词，原有推荐影片卡片不变，替换原同片词、热门词两块。
+
+```php
+$seoBlocks = model('SeoLinks')->blocks('play', [
+    'vod_id'=>(int)$obj['vod_id'], 'type_id'=>(int)$obj['type_id'],
+]);
+
+$seoBlocks = model('SeoLinks')->blocks('search', [
+    'ids'=>array_column($results['list'] ?? [], 'vod_id'),
+    'empty'=>empty($__PAGING__['record_total']),
+    'word'=>is_string($param['wd'] ?? null) ? mb_substr($param['wd'], 0, 64, 'UTF-8') : '',
+]);
+
+$seoBlocks = model('SeoLinks')->blocks('kw', [
+    'vod_id'=>(int)$vod['vod_id'], 'type_id'=>(int)$vod['type_id'], 'exclude_slug'=>$term['slug'],
+]);
+```
+
+在模板中放入上面的 PHP 行时用 `{php}…{/php}` 包裹。如果在控制器中赋值，直接 `$this->assign('seoBlocks',$seoBlocks)`。每个位置只 include 一次。
+
+```html
+{include file="module/seo-links"}
+{php}unset($seoBlocks);{/php}
+```
+
+### 导航、页脚与 XML
+
+菜单用第一段，页脚用第二段。入口开关由同一份有效清单生成，禁止在公共模板中无条件执行全表统计。页脚链接放在隐藏手机端的 `hl-map-nav` 之外。
+
+```html
+{notempty name="hasTag"}
+<li class="hl-menus-item"><a href="{$maccms.path|htmlspecialchars}tag/"><span>全部标签</span></a></li>
+{/notempty}
+
+{notempty name="hasKw"}
+<a class="hl-text-hover" href="{$maccms.path|htmlspecialchars}kw/">热搜广场</a>
+{/notempty}
+```
+
+下段放到 `rss/baidu.html`、`rss/google.html` 原 `rss/longtail` 后、`</urlset>` 前。`sitemapItems` 读取发布清单，返回 `[['label'=>'…','url'=>'https://www.zglzh.com/tag/…html']]`，含有内容的两个广场各一次。原长尾片段仍负责单片 URL。
+
+```html
+{php}
+$tagFeedMode = 'urlset';
+$tagItems = model('VodTagPage')->sitemapItems('urlset');
+{/php}
+{include file="rss/tag"}
+```
+
+下段放 `rss/index.html` 现有长尾循环后、`</channel>` 前。仅取最近有实质更新的条目。三处均应受入口开关保护，清单缺失时传空数组，保留原 RSS 及既有影片、文章、单片词。
+
+```html
+{php}
+$tagFeedMode = 'rss';
+$tagItems = model('VodTagPage')->sitemapItems('rss');
+{/php}
+{include file="rss/tag"}
+```
+
+[继续查看展示位矩阵、分片、刷新与灰度](05-kw-rollout.md)

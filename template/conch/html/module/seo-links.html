@@ -1,0 +1,19 @@
+{notempty name="seoBlocks"}
+{foreach name="seoBlocks" item="seoBlock"}
+{notempty name="seoBlock.links"}
+<section class="hl-row-box hl-movie-searches">
+    <div class="hl-rb-head clearfix">
+        <h2 class="hl-rb-title">{$seoBlock.title|htmlspecialchars}</h2>
+    </div>
+    <ul>
+        {foreach name="seoBlock.links" item="seoLink"}
+        <li><a class="hl-bg-subs" href="{$seoLink.url|htmlspecialchars}">{$seoLink.label|htmlspecialchars}</a></li>
+        {/foreach}
+        {notempty name="seoBlock.more"}
+        <li><a class="hl-text-conch" href="{$seoBlock.more.url|htmlspecialchars}">{$seoBlock.more.label|htmlspecialchars} &rsaquo;</a></li>
+        {/notempty}
+    </ul>
+</section>
+{/notempty}
+{/foreach}
+{/notempty}
