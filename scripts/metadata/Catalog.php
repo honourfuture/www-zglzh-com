@@ -6,6 +6,7 @@ use RuntimeException;
 final class Catalog
 {
     private $api;
+    private const MIN_VOTES = 20;
     private const REGIONS = ['CN'=>'中国大陆','HK'=>'中国香港','TW'=>'中国台湾','US'=>'美国','JP'=>'日本',
         'KR'=>'韩国','GB'=>'英国','FR'=>'法国','DE'=>'德国','IN'=>'印度','TH'=>'泰国','CA'=>'加拿大',
         'IT'=>'意大利','ES'=>'西班牙','AU'=>'澳大利亚','RU'=>'俄罗斯','SG'=>'新加坡'];
@@ -15,6 +16,11 @@ final class Catalog
     public function __construct(Api $api)
     {
         $this->api = $api;
+    }
+
+    public function backdrop(string $path): string
+    {
+        return $this->api->backdrop($path);
     }
 
     private static function text($value): string
@@ -47,7 +53,9 @@ final class Catalog
             'actors'=>array_unique(array_merge($actors, self::names($cast, 'original_name'))),
             'cast'=>array_slice($actors, 0, 12), 'directors'=>self::names($directors, 'name'),
             'genres'=>$data['genre_ids'] ?? array_column($data['genres'] ?? [], 'id'),
-            'score'=>$data['vote_average'] ?? 0, 'votes'=>(int)($data['vote_count'] ?? 0),
+            'score'=>$data['vote_average'] ?? null,
+            'votes'=>isset($data['vote_count']) ? (int)filter_var($data['vote_count'], FILTER_VALIDATE_INT) : null,
+            'backdrop_path'=>is_string($data['backdrop_path'] ?? null) ? $data['backdrop_path'] : '',
             'overview'=>self::text($data['overview'] ?? ''), 'lang'=>self::LANGUAGES[$lang] ?? '',
             'area'=>self::REGIONS[$areas[0] ?? ''] ?? '',
             'chinese'=>in_array($lang, ['zh','cn'], true) || array_intersect($areas, ['CN','HK','TW']),
@@ -56,6 +64,20 @@ final class Catalog
             throw new RuntimeException('TMDB 返回不完整的作品标识或片名');
         }
         return $result;
+    }
+
+    // 仅用于相同类型、相同 TMDB ID 的列表与详情。分数和票数必须来自同一次响应。
+    private static function withFallback(array $item, array $previous): array
+    {
+        if ($item['backdrop_path'] === '' && is_string($previous['backdrop_path'] ?? null)) {
+            $item['backdrop_path'] = $previous['backdrop_path'];
+        }
+        if (!isset($item['score'], $item['votes']) && ($item['votes'] === null || $item['votes'] >= self::MIN_VOTES)
+            && isset($previous['score'], $previous['votes'])) {
+            $item['score'] = $previous['score'];
+            $item['votes'] = $previous['votes'];
+        }
+        return $item;
     }
 
     public function detail(array $item, int $season = 0): array
@@ -72,7 +94,7 @@ final class Catalog
         if (($data['id'] ?? 0) != $item['id'] || !isset($data['credits']['cast'])) {
             throw new RuntimeException('TMDB 详情 ID 不符或演职员数据缺失');
         }
-        $result = self::normalize($data, $kind);
+        $result = self::withFallback(self::normalize($data, $kind), $item);
         if ($kind === 'tv' && $season > 0) {
             $part = $this->api->request("$path/season/$season", ['append_to_response'=>'credits']);
             if (($part['season_number'] ?? 0) == $season) {
@@ -172,7 +194,7 @@ final class Catalog
     public static function score(array $item): float
     {
         $score = $item['score'];
-        return is_numeric($score) && $score > 0 && $score <= 10 && ($item['source'] === 'douban' || $item['votes'] >= 20)
+        return is_numeric($score) && $score > 0 && $score <= 10 && ($item['source'] === 'douban' || $item['votes'] >= self::MIN_VOTES)
             ? round((float)$score, 1) : 0;
     }
 
@@ -219,7 +241,7 @@ final class Catalog
                     }
                     foreach ($list as $index => $item) {
                         $key = "$kind:" . $item['id'];
-                        $charts[$key]['item'] = $item;
+                        $charts[$key]['item'] = self::withFallback($item, $charts[$key]['item'] ?? []);
                         $charts[$key][$chart] = $charts[$key][$chart] ?? (($page - 1) * 20 + $index + 1);
                     }
                     if ($page >= $totalPages) {

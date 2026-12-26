@@ -148,19 +148,27 @@ final class Rankings
                 }
             }
             $vod = $sources['tmdb'][0]['vod'] ?? $sources['douban'][0]['vod'];
-            $week = $popular = $score = 0;
-            $evidence = [];
+            $week = $popular = 0;
+            $evidence = $scores = [];
             foreach ($sources as $source => $entries) {
                 ['item'=>$item,'chart'=>$chart] = $entries[0];
                 $factor = ($item['chinese'] ? 1.25 : 1) * ($source === 'douban' ? 0.8 : 1);
                 $week += isset($chart['week']) ? $factor * 10000 / sqrt($chart['week']) : 0;
                 $popular += isset($chart['popular']) ? $factor * 10000 / sqrt($chart['popular']) : 0;
-                $score = Catalog::score($item) ?: $score;
+                $scores[$source] = Catalog::score($item);
                 $evidence[$source] = ['id'=>$item['id'], 'type'=>$item['media_type'], 'year'=>$item['year'],
-                    'week'=>$chart['week'] ?? null, 'popular'=>$chart['popular'] ?? null];
+                    'week'=>$chart['week'] ?? null, 'popular'=>$chart['popular'] ?? null, 'score'=>$scores[$source]];
             }
-            $score = $vod['vod_douban_score'] > 0 && $vod['vod_douban_score'] <= 10 ? $vod['vod_douban_score'] : $score;
+            $tmdb = $sources['tmdb'][0]['item'] ?? null;
+            if ($tmdb) {
+                $evidence['tmdb']['votes'] = $tmdb['votes'];
+            }
+            // 门槛使用本轮已核验的分数，无需先跑校对。只有 TMDB 自己的可信分可写入 tmdb_score。
+            $local = (float)$vod['vod_douban_score'];
+            $score = $local > 0 && $local <= 10 ? $local : (($scores['douban'] ?? 0) ?: ($scores['tmdb'] ?? 0));
+            $evidence['gate_score'] = $score;
             $ranked[$id] = ['vod'=>$vod, 'rank_week'=>(int)round($week), 'rank_popular'=>(int)round(0.65*$week + 0.35*$popular),
+                'tmdb_score'=>$scores['tmdb'] ?? 0, 'backdrop_path'=>$tmdb['backdrop_path'] ?? '',
                 'score'=>$score, 'year'=>$item['year'], 'evidence'=>$evidence];
         }
         uasort($ranked, function ($a, $b) {
@@ -169,16 +177,36 @@ final class Rankings
         return $ranked;
     }
 
-    public function sync(Catalog $catalog, int $pages): array
+    private function slide(Catalog $catalog, array $rank): ?array
     {
-        $s = $this->store;
-        // 先完整拉取、校验和选片，再允许更新，空榜或 API 出错时不清空原推荐。
-        $ranked = $this->candidates($catalog, $catalog->charts($pages));
-        if (!$ranked || !max(array_column($ranked, 'rank_week'))) {
-            throw new RuntimeException('周榜无高置信度可播命中，保留旧榜和推荐');
+        $row = $rank['vod'];
+        if (!empty($row['vod_pic_slide']) && Cover::eligible($row, true)) {
+            return ['vod_level'=>9];
         }
-        $levels = [];
-        $slides = $hots = 0;
+        $path = $rank['backdrop_path'];
+        if ($path !== '') {
+            try {
+                $local = Cover::backdrop($catalog->backdrop($path), $this->store->dry);
+                return ['vod_level'=>9, 'vod_pic_slide'=>$local];
+            } catch (RuntimeException $e) {
+                $this->store->review(['reason'=>'backdrop_failed', 'vod_id'=>(int)$row['vod_id'],
+                    'name'=>$row['vod_name'], 'tmdb_id'=>$rank['evidence']['tmdb']['id'], 'message'=>$e->getMessage()]);
+            }
+        }
+        // 海螺仅在轮播图为空时使用海报。非空坏图不能靠一张合格海报通过。
+        if (empty($row['vod_pic_slide']) && Cover::eligible($row)) {
+            return ['vod_level'=>9];
+        }
+        if ($path === '') {
+            $this->store->review(['reason'=>'no_usable_slide', 'vod_id'=>(int)$row['vod_id'], 'name'=>$row['vod_name'],
+                'message'=>'现有图片不符合轮播要求，未匹配到可用的 TMDB backdrop_path']);
+        }
+        return null;
+    }
+
+    private function select(Catalog $catalog, array $ranked): array
+    {
+        $slides = $recommendations = [];
         $year = (int)date('Y');
         foreach ($ranked as $id => $rank) {
             $row = $rank['vod'];
@@ -186,19 +214,54 @@ final class Rankings
                 || min((int)$row['vod_year'], $rank['year']) < $year-1 || max((int)$row['vod_year'], $rank['year']) > $year) {
                 continue;
             }
-            if ($slides < 9 && $rank['rank_week'] >= 2000 && $rank['score'] >= 7 && Cover::eligible($row)) {
-                $levels[$id] = 9;
-                ++$slides;
-            } elseif ($hots < 25 && $rank['score'] >= 6 && trim($row['vod_pic']) !== '') {
-                $levels[$id] = 1;
-                ++$hots;
+            if (count($slides) < 9 && $rank['rank_week'] >= 2000 && $rank['score'] >= 7) {
+                $slide = $this->slide($catalog, $rank);
+                if ($slide) {
+                    $slides[$id] = $slide;
+                    continue;
+                }
+            }
+            if ($rank['score'] >= 6 && trim($row['vod_pic']) !== '') {
+                $recommendations[$id] = (int)$row['vod_level'];
             }
         }
-        if (!$slides) {
-            $s->review(['reason'=>'no_eligible_slides', 'message'=>'没有符合条件的轮播片，请检查 RANK_IMAGE_HOSTS 和片源，过期轮播会下架']);
+        return [$slides, $recommendations];
+    }
+
+    public function sync(Catalog $catalog, int $pages, bool $allowEmptySlides = false): array
+    {
+        $s = $this->store;
+        // 先完整拉取、校验和选片，再允许更新，空榜或 API 出错时不清空原推荐。
+        $ranked = $this->candidates($catalog, $catalog->charts($pages));
+        if (!$ranked || !max(array_column($ranked, 'rank_week'))) {
+            throw new RuntimeException('周榜无高置信度可播命中，保留旧榜和推荐');
         }
+        [$slides, $recommendations] = $this->select($catalog, $ranked);
+        $protect = !$slides && !$allowEmptySlides;
         $previous = $s->hasSignals ? $s->db->query("SELECT * FROM $s->signal WHERE rank_week>0 OR rank_popular>0")->fetchAll() : [];
         $oldLevels = $s->db->query("SELECT vod_id,vod_name,vod_level,vod_lock FROM $s->vod WHERE vod_level IN (1,9) AND vod_lock=0")->fetchAll();
+        $stats = ['matched'=>count($ranked), 'slides'=>count($slides),
+            'backdrops'=>count(array_column($slides, 'vod_pic_slide')), 'preserved_slides'=>0];
+        if (!$slides) {
+            $oldSlides = count(array_filter($oldLevels, function ($row) { return (int)$row['vod_level'] === 9; }));
+            $stats['preserved_slides'] = $protect ? $oldSlides : 0;
+            $stats['warning'] = $protect
+                ? "本轮无合格轮播，保留原有 $oldSlides 条未锁定的 9 级轮播。请核对评分、票数和图片。"
+                : "本轮无合格轮播，已指定 --allow-empty-slides，允许下架原有 $oldSlides 条未锁定的 9 级轮播。";
+            $s->review(['reason'=>'no_eligible_slides', 'message'=>$stats['warning'], 'allow_empty_slides'=>$allowEmptySlides]);
+        }
+        // 确定是否保护后再分配 1 级，避免将保留的 9 级降级或占用推荐名额。
+        $hots = [];
+        foreach ($recommendations as $id => $level) {
+            if ($protect && $level === 9) {
+                continue;
+            }
+            $hots[$id] = ['vod_level'=>1];
+            if (count($hots) >= 25) {
+                break;
+            }
+        }
+        $stats['recommended'] = count($hots);
         $conflicts = $s->conflicts;
         foreach ($ranked as $id => $rank) {
             $row = $rank['vod'];
@@ -207,12 +270,26 @@ final class Rankings
                 $rank['evidence'], $guard)) {
                 continue;
             }
-            if (isset($levels[$id])) {
-                $s->change('ranking', $id, $row, ['vod_level'=>$levels[$id]], $rank['evidence'], $guard);
+            if ($rank['tmdb_score']) {
+                // heat 可能刚创建信号行。独立记录评分，使后续校对改分不阻塞热度回滚。
+                $s->change('rating', $id, $s->getSignal($id), ['tmdb_score'=>number_format($rank['tmdb_score'], 1, '.', '')],
+                    $rank['evidence'], $guard);
             }
         }
         if ($s->conflicts > $conflicts) {
             throw new RuntimeException('榜单写入时影片已变动，未清退原榜，请核对审计并重跑');
+        }
+        // 先写入全部 9 级，再允许降级及清退。图片与等级在同一条带原值校验的更新和审计中。
+        $levels = $slides + $hots;
+        foreach ($levels as $id => $values) {
+            $rank = $ranked[$id];
+            if (isset($values['vod_pic_slide'])) {
+                $rank['evidence']['tmdb']['backdrop_path'] = $rank['backdrop_path'];
+            }
+            $guard = array_diff_key($rank['vod'], array_flip(['vod_id','type_name','parent_name']));
+            if (!$s->change('ranking', $id, $rank['vod'], $values, $rank['evidence'], $guard)) {
+                throw new RuntimeException('推荐写入时影片已变动，停止清退，请核对审计并重跑');
+            }
         }
         foreach ($previous as $row) {
             $id = (int)$row['signal_vod_id'];
@@ -222,11 +299,11 @@ final class Rankings
         }
         foreach ($oldLevels as $row) {
             $id = (int)$row['vod_id'];
-            if (!isset($levels[$id])) {
+            if (!isset($levels[$id]) && !($protect && (int)$row['vod_level'] === 9)) {
                 $s->change('ranking', $id, $row, ['vod_level'=>0], ['reason'=>'expired_recommendation'],
                     ['vod_lock'=>0,'vod_name'=>$row['vod_name']]);
             }
         }
-        return ['matched'=>count($ranked), 'slides'=>$slides, 'recommended'=>$hots, 'cleaned'=>$this->clean()];
+        return $stats + ['cleaned'=>$this->clean()];
     }
 }

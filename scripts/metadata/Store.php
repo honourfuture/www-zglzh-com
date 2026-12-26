@@ -10,7 +10,7 @@ final class Store
     private const FIELDS = [
         'metadata' => ['vod_year', 'vod_area', 'vod_lang', 'vod_director', 'vod_actor',
             'vod_blurb', 'vod_content', 'vod_score', 'vod_douban_score', 'vod_douban_id', 'vod_en'],
-        'ranking' => ['vod_hits_week', 'vod_hits_month', 'vod_level'],
+        'ranking' => ['vod_hits_week', 'vod_hits_month', 'vod_level', 'vod_pic_slide'],
         'rating' => ['tmdb_score'],
         'heat' => ['rank_week', 'rank_popular'],
     ];
@@ -29,7 +29,7 @@ final class Store
     public $conflicts = 0;
     private $audit;
 
-    public function __construct(array $config, bool $dry, string $batch)
+    public function __construct(array $config, bool $dry, string $batch, bool $inlinePreview = false)
     {
         $prefix = $config['prefix'];
         if (!preg_match('/^[a-zA-Z0-9_]*$/D', $prefix) || !preg_match('/^[a-zA-Z0-9_-]+$/D', $config['database'])) {
@@ -57,16 +57,19 @@ final class Store
             throw new RuntimeException('当前库已有校对、热榜或回滚任务运行中');
         }
         $this->db->query("SELECT vod_id FROM $this->vod LIMIT 0");
-        $home = getenv('HOME') ?: getenv('USERPROFILE');
-        $base = getenv('VOD_STATE_DIR') ?: ($home ? $home . '/.zglzh' : '');
-        if (!$base || (!is_dir($base) && !mkdir($base, 0700, true))) {
-            throw new RuntimeException('请配置 Web 根目录以外的 VOD_STATE_DIR');
-        }
-        $root = realpath(dirname(__DIR__, 2)) . DIRECTORY_SEPARATOR;
-        $this->directory = realpath($base) . DIRECTORY_SEPARATOR . sha1($dsn . '/' . $prefix) . DIRECTORY_SEPARATOR;
-        if (!realpath($base) || is_link(rtrim($this->directory, DIRECTORY_SEPARATOR))
-            || stripos($this->directory, $root) === 0 || (!is_dir($this->directory) && !mkdir($this->directory, 0700))) {
-            throw new RuntimeException('状态目录须可写且位于 Web 根目录以外');
+        // 热榜预览直接输出待审行，不创建任何目录。校对预览仍需在站外保存续跑断点。
+        if (!$dry || !$inlinePreview) {
+            $home = getenv('HOME') ?: getenv('USERPROFILE');
+            $base = getenv('VOD_STATE_DIR') ?: ($home ? $home . '/.zglzh' : '');
+            if (!$base || (!is_dir($base) && !mkdir($base, 0700, true))) {
+                throw new RuntimeException('请配置 Web 根目录以外的 VOD_STATE_DIR');
+            }
+            $root = realpath(dirname(__DIR__, 2)) . DIRECTORY_SEPARATOR;
+            $this->directory = realpath($base) . DIRECTORY_SEPARATOR . sha1($dsn . '/' . $prefix) . DIRECTORY_SEPARATOR;
+            if (!realpath($base) || is_link(rtrim($this->directory, DIRECTORY_SEPARATOR))
+                || stripos($this->directory, $root) === 0 || (!is_dir($this->directory) && !mkdir($this->directory, 0700))) {
+                throw new RuntimeException('状态目录须可写且位于 Web 根目录以外');
+            }
         }
         if (!$dry) {
             $this->db->exec("CREATE TABLE IF NOT EXISTS $this->audit (
@@ -94,6 +97,11 @@ final class Store
 
     public function review(array $info): void
     {
+        if ($this->directory === null) {
+            echo self::json(['review'=>$info]) . PHP_EOL;
+            $this->reviews++;
+            return;
+        }
         $line = self::json($info) . "\n";
         if (file_put_contents($this->directory . $this->batch . '.review.jsonl', $line, FILE_APPEND | LOCK_EX) !== strlen($line)) {
             throw new RuntimeException('无法保存待审报告');

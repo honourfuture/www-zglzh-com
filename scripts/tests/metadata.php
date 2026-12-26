@@ -25,6 +25,7 @@ $prefix = 'test_' . bin2hex(random_bytes(6)) . '_';
 $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . $prefix;
 $pic = 'upload/' . $prefix . '.png';
 foreach (['MACCMS_DB_PREFIX'=>$prefix, 'VOD_STATE_DIR'=>$dir, 'TMDB_BASE_URL'=>'https://test.example/3/',
+    'TMDB_IMAGE_BASE_URL'=>'',
     'TMDB_PROXY'=>'socks5://127.0.0.1:1080', 'TMDB_IP_VERSION'=>'4', 'TMDB_API_KEY'=>'sample-key',
     'TMDB_READ_ACCESS_TOKEN'=>'sample-bearer', 'DOUBAN_BASE_URL'=>'', 'DOUBAN_ACCESS_TOKEN'=>''] as $key => $value) {
     putenv("$key=$value");
@@ -49,11 +50,16 @@ $movies = [
 $tv = ['id'=>99,'name'=>'其他剧集','first_air_date'=>"$year-01-02"];
 $empty = false;
 $interrupted = false;
-$fetch = function (array $options) use (&$movies,&$empty,&$interrupted,$tv) {
+$images = $imageRequests = $created = [];
+$fetch = function (array $options) use (&$movies,&$empty,&$interrupted,$tv,&$images,&$imageRequests) {
     if ($interrupted) {
         return [401, 'unauthorized', 0, 0];
     }
     $url = $options[CURLOPT_URL];
+    if (preg_match('~^https://image\.tmdb\.org/t/p/w1280/([\w-]+\.png)$~D', $url, $match)) {
+        $imageRequests[] = $match[1];
+        return isset($images[$match[1]]) ? [200, $images[$match[1]], 0, 0, 'image/png'] : [404, '', 0, 0];
+    }
     parse_str(parse_url($url, PHP_URL_QUERY), $query);
     verifyMetadata(strpos($url, 'https://test.example/3/') === 0 && $query['language'] === 'zh-CN'
         && !isset($query['api_key']) && in_array('Authorization: Bearer sample-bearer', $options[CURLOPT_HTTPHEADER])
@@ -85,6 +91,18 @@ $run = function ($charts, ...$args) use ($fetch) {
 $rows = function () use ($pdo, $vod) {
     return $pdo->query("SELECT * FROM $vod ORDER BY vod_id")->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
 };
+$preview = function (...$args) use ($run) {
+    ob_start();
+    try {
+        $result = $run(true, '--dry-run', ...$args);
+        $lines = array_map(function ($line) {
+            return json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+        }, explode(PHP_EOL, trim(ob_get_contents())));
+        return [$result, $lines];
+    } finally {
+        ob_end_clean();
+    }
+};
 try {
     $schema = file_get_contents("$root/application/install/sql/install.sql");
     foreach (['type','vod'] as $table) {
@@ -106,10 +124,90 @@ try {
             $id === 30 ? '第一集$bad' : '正片$https://example.test/movie.m3u8',
             $id === 10 ? 1300 : 966, $id === 20 ? 0 : time(), $id === 20 ? 9 : 0, $id === 20 ? 555 : 0, $id === 20 ? 8.5 : 0]);
     }
+    // 首次校对前，20 票可用，19 票不足；有效豆瓣分优先。未过轮播门槛不应请求图片。
+    $pdo->exec("UPDATE $vod SET vod_douban_score=6.4 WHERE vod_id=10");
+    $pdo->exec("UPDATE $vod SET vod_pic_slide='upload/404.jpg' WHERE vod_id=60");
+    $original = $movies;
+    $png = file_get_contents("$root/$pic");
+    foreach ([10,60] as $id) {
+        $movies[$id]['backdrop_path'] = "/$prefix$id.png";
+        $movies[$id]['vote_count'] = $id === 10 ? 20 : 19;
+        // IEND 前加唯一的合法 tEXt 块，避免命中站点已有文件，也无需安装 GD。
+        $chunk = "tEXtComment\0$prefix$id";
+        $images["$prefix$id.png"] = substr($png, 0, -12) . pack('N', strlen($chunk) - 4) . $chunk
+            . pack('N', crc32($chunk)) . substr($png, -12);
+    }
+    [$low,$lines] = $preview();
+    $ratings = array_filter($lines, function ($line) { return ($line['target'] ?? '') === 'rating'; });
+    verifyMetadata(!$imageRequests && !$low['slides'] && $low['recommended'] === 1 && !empty($low['warning'])
+        && array_column($ratings, 'vod_id') === [10] && current($ratings)['after']['tmdb_score'] === '7.8'
+        && current($ratings)['evidence']['gate_score'] === 6.4
+        && in_array('no_eligible_slides', array_column(array_column($lines, 'review'), 'reason'), true),
+        '低票或豆瓣优先门槛错误，或缺少预览告警');
+    $pdo->exec("UPDATE $vod SET vod_douban_score=0 WHERE vod_id=10");
+    $movies[60]['vote_count'] = 20;
     $start = $rows();
+    [$plan,$lines] = $preview();
+    verifyMetadata($plan['slides'] === 2 && $plan['backdrops'] === 2 && $rows() === $start && !file_exists($dir),
+        '热榜预览未补图、写库或保存了状态');
+    foreach ($lines as $line) {
+        if (($line['target'] ?? '') === 'ranking' && isset($line['after']['vod_pic_slide'])) {
+            $path = $line['after']['vod_pic_slide'];
+            verifyMetadata($line['after']['vod_level'] == 9 && preg_match('~^upload/vod/(?:[\w-]+/)*[\w.-]+\.png$~D', $path)
+                && !file_exists("$root/$path"), '预览路径异常或图片已落盘');
+            $created[$line['vod_id']] = $path;
+        }
+    }
+    verifyMetadata(isset($created[10], $created[60]), '预览缺少空图或坏图的替换路径');
     $dry = $run(false, '--scope=all', '--limit=1', '--dry-run');
     verifyMetadata($dry['position'] === 1 && $dry['changes'] && $rows() === $start, '预览不应写库');
     verifyMetadata(!$pdo->query("SHOW TABLES LIKE '$signal'")->fetchColumn() && !$pdo->query("SHOW TABLES LIKE '$audit'")->fetchColumn(), '预览不能建表');
+    $sync = $run(true);
+    $hot = $rows();
+    foreach ($created as $id => $path) {
+        verifyMetadata($hot[$id]['vod_level'] == 9 && $hot[$id]['vod_pic_slide'] === $path
+            && $hot[$id]['vod_pic'] === $start[$id]['vod_pic'] && $hot[$id]['vod_douban_score'] == 0
+            && $hot[$id]['vod_score'] === $start[$id]['vod_score'] && file_get_contents("$root/$path") === $images["$prefix$id.png"]
+            && $pdo->query("SELECT tmdb_score FROM $signal WHERE signal_vod_id=$id")->fetchColumn() == 7.8,
+            '补图或首次热榜评分写入错误');
+    }
+    $imageRequests = [];
+    verifyMetadata($sync['backdrops'] === 2 && $run(true)['changes'] === 0 && !$imageRequests, '重跑重复下载或更新');
+    $movies[60]['vote_count'] = 19;
+    [$below] = $preview();
+    verifyMetadata($below['slides'] === 1 && !$below['recommended'] && $below['changes'] === 1,
+        '本轮低票应退出推荐且不覆盖旧可信分');
+    $movies[60]['vote_count'] = 20;
+    $pdo->exec("UPDATE $vod SET vod_pic_slide='upload/manual.jpg' WHERE vod_id=60");
+    $conflict = $run(true, '--rollback=' . $sync['batch_id'], '--dry-run');
+    verifyMetadata($conflict['conflicts'] === 1 && $rows()[60]['vod_pic_slide'] === 'upload/manual.jpg',
+        '回滚预览未发现人工改图冲突');
+    $pdo->prepare("UPDATE $vod SET vod_pic_slide=? WHERE vod_id=60")->execute([$created[60]]);
+    $run(true, '--rollback=' . $sync['batch_id']);
+    verifyMetadata($rows() === $start && !$pdo->query("SELECT COUNT(*) FROM $signal")->fetchColumn()
+        && is_file("$root/{$created[60]}"), '图片或信号未回滚，或误删共用缓存');
+
+    // 下载失败、图片太小均不计入轮播。既保护榜内会降到 1 级的旧片，也保护掉榜的旧片。
+    $pdo->exec("UPDATE $vod SET vod_level=9,vod_pic='upload/404.jpg' WHERE vod_id=10");
+    $movies[10]['backdrop_path'] = '/missing.png';
+    $movies[60]['backdrop_path'] = '/small.png';
+    $images['small.png'] = file_get_contents("$root/template/conch/asset/img/logo_white.png");
+    $keep = $run(true);
+    $kept = $rows();
+    $reports = glob("$dir/*/{$keep['batch_id']}.review.jsonl");
+    verifyMetadata($imageRequests === ['missing.png','small.png'] && !$keep['slides'] && $keep['preserved_slides'] === 2 && $keep['recommended'] === 1
+        && $kept[10]['vod_level'] == 9 && $kept[20]['vod_level'] == 9 && $kept[60]['vod_level'] == 1
+        && !empty($keep['warning']) && $reports && strpos(file_get_contents($reports[0]), 'no_eligible_slides') !== false,
+        '空轮播保护或待审告警缺失');
+    [$force] = $preview('--allow-empty-slides');
+    verifyMetadata($force['recommended'] === 2 && !$force['preserved_slides'] && $rows() === $kept, '清空预览错误');
+    $clear = $run(true, '--allow-empty-slides');
+    verifyMetadata(!$clear['slides'] && $rows()[10]['vod_level'] == 1 && $rows()[20]['vod_level'] == 0, '显式清空无效');
+    $run(true, '--rollback=' . $clear['batch_id']);
+    $run(true, '--rollback=' . $keep['batch_id']);
+    $pdo->prepare("UPDATE $vod SET vod_level=0,vod_pic=? WHERE vod_id=10")->execute([$pic]);
+    $movies = $original;
+    verifyMetadata($rows() === $start, '保留和清空轮播后未正确回滚');
     $first = $run(false, '--scope=all', '--limit', '1');
     $meta = $first['batch_id'];
     verifyMetadata($rows()[20]['vod_score'] == 8.5, '未优先修复推荐片/豆瓣分');
@@ -186,7 +284,7 @@ try {
     });
     $client->request('/movie/10');
     $store = new Store(require "$root/application/database.php", false, 'test-guard');
-    foreach (['vod_id','vod_play_from','vod_play_url','vod_down_url','vod_name','vod_level'] as $key) {
+    foreach (['vod_id','vod_play_from','vod_play_url','vod_down_url','vod_name','vod_level','vod_pic_slide'] as $key) {
         try {
             $store->change('metadata', 10, ['vod_id'=>10] + $start[10], [$key=>'bad']);
             throw new RuntimeException('未阻止越界字段');
@@ -204,6 +302,11 @@ try {
     }
     if (is_file("$root/$pic")) {
         unlink("$root/$pic");
+    }
+    foreach ($created as $id => $path) {
+        if (is_file("$root/$path") && file_get_contents("$root/$path") === $images["$prefix$id.png"]) {
+            unlink("$root/$path");
+        }
     }
     foreach (glob("$dir/*", GLOB_ONLYDIR) as $state) {
         foreach (glob("$state/*") as $path) {

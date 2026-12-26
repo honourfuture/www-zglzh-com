@@ -20,7 +20,7 @@ function verifyApi($condition, $msg)
     }
 }
 
-foreach (['TMDB_BASE_URL','TMDB_PROXY','TMDB_IP_VERSION','TMDB_API_KEY'] as $name) {
+foreach (['TMDB_BASE_URL','TMDB_IMAGE_BASE_URL','TMDB_PROXY','TMDB_IP_VERSION','TMDB_API_KEY'] as $name) {
     putenv($name);
 }
 putenv('TMDB_READ_ACCESS_TOKEN=sample-tmdb');
@@ -100,4 +100,77 @@ foreach ([401,403,429,500] as $status) {
             && $attempts === (in_array($status, [401,403]) ? 1 : 4), '错误处理异常');
     }
 }
-echo "PASS  TMDB v3, TV season, Douban, rate limits, retry and credentials\n";
+putenv('DOUBAN_BASE_URL');
+$details = [];
+$catalog = new Catalog(new Api(2, function ($options) use (&$details) {
+    $path = parse_url($options[CURLOPT_URL], PHP_URL_PATH);
+    $movie = ['id'=>12,'title'=>'测试影片','release_date'=>'2026-01-01'];
+    if ($path === '/3/movie/12') {
+        $data = $movie + ['credits'=>['cast'=>[]]] + $details;
+    } elseif ($path === '/3/trending/movie/week') {
+        $data = ['results'=>[$movie + ['vote_average'=>7.84,'vote_count'=>20,'backdrop_path'=>'/film-12.jpg']]];
+    } elseif ($path === '/3/movie/popular') {
+        $data = ['results'=>[$movie + ['backdrop_path'=>null]]];
+    } else {
+        $data = ['results'=>[['id'=>12,'name'=>'测试剧集','backdrop_path'=>['/invalid.jpg']]]];
+    }
+    return [200, Store::json($data), 0, 0];
+}));
+$charts = $catalog->charts(1);
+$movie = $charts['movie:12']['item'];
+$item = $catalog->detail($movie);
+verifyApi($item['backdrop_path'] === '/film-12.jpg' && Catalog::score($item) === 7.8
+    && $charts['tv:12']['item']['backdrop_path'] === '', '榜单横图或评分丢失、混用不同作品');
+$details = ['vote_average'=>9.5];
+verifyApi(Catalog::score($catalog->detail($movie)) === 7.8, '不得将详情分数与榜单票数拼接');
+$details = ['vote_count'=>19];
+verifyApi(!Catalog::score($catalog->detail($movie)), '不得用榜单覆盖详情低票结果');
+$details = ['vote_count'=>'100bad','vote_average'=>9.9];
+verifyApi(!Catalog::score($catalog->detail($movie)), '不得采信非整数票数');
+$details = ['vote_count'=>120,'vote_average'=>6.5,'backdrop_path'=>'/new.jpg'];
+$item = $catalog->detail($movie);
+verifyApi(Catalog::score($item) === 6.5 && $item['backdrop_path'] === '/new.jpg', '应优先使用详情数据');
+
+putenv('TMDB_PROXY=socks5h://127.0.0.1:1080');
+putenv('TMDB_IP_VERSION=6');
+putenv('TMDB_API_KEY=sample-key');
+$urls = [];
+$response = [200, "binary\x00data", 0, 0, 'image/jpeg'];
+$images = new Catalog(new Api(2, function ($options) use (&$urls,&$response) {
+    $urls[] = $options[CURLOPT_URL];
+    verifyApi($options[CURLOPT_PROXY] === 'socks5h://127.0.0.1:1080' && $options[CURLOPT_NOPROXY] === ''
+        && $options[CURLOPT_IPRESOLVE] === CURL_IPRESOLVE_V6 && !$options[CURLOPT_FOLLOWLOCATION]
+        && $options[CURLOPT_SSL_VERIFYHOST] === 2 && $options[CURLOPT_SSL_VERIFYPEER]
+        && $options[CURLOPT_MAXFILESIZE] === 3145728 && count($options[CURLOPT_HTTPHEADER]) === 1
+        && strpos($options[CURLOPT_HTTPHEADER][0], 'Accept: image/') === 0, '图片连接参数或鉴权隔离错误');
+    return $response;
+}));
+$now = microtime(true);
+verifyApi($images->backdrop('/film-12.jpg') === $response[1], '图片二进制响应错误');
+putenv('TMDB_IMAGE_BASE_URL=https://cdn.example/images/');
+$images->backdrop('/new.jpg');
+verifyApi($urls === ['https://image.tmdb.org/t/p/w1280/film-12.jpg','https://cdn.example/images/w1280/new.jpg']
+    && microtime(true) - $now >= 0.5, '图片地址或限速异常');
+$reject = function ($path) use ($images) {
+    try {
+        $images->backdrop($path);
+    } catch (\RuntimeException $e) {
+        verifyApi(strpos($e->getMessage(), 'sample-') === false, '图片异常泄露请求或响应内容');
+        return;
+    }
+    throw new \RuntimeException('误接受异常图片请求或响应');
+};
+foreach (['/../abc.jpg','//host/abc.jpg','/abc.php','/abc.png?sample-key','/abc%2fxyz.jpg','https://host/a.jpg'] as $path) {
+    $reject($path);
+}
+foreach (['http://cdn.example','https://sample-key@cdn.example','https://cdn.example?q=sample-key','https://cdn.example/#x'] as $base) {
+    putenv("TMDB_IMAGE_BASE_URL=$base");
+    $reject('/a.jpg');
+}
+verifyApi(count($urls) === 2, '非法路径或图片基址触发了实际请求');
+putenv('TMDB_IMAGE_BASE_URL');
+foreach ([[302,'redirect',0,0,'image/jpeg'], [200,'sample-error',0,0,'text/html'],
+    [200,str_repeat('x', Cover::MAX_BYTES + 1),0,0,'image/jpeg'], [0,false,0,28,'']] as $response) {
+    $reject('/a.jpg');
+}
+echo "PASS  TMDB v3, TV season, Douban, rate limits, retry, credentials, chart scores and backdrops\n";

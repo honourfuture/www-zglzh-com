@@ -17,7 +17,7 @@ final class Command
     {
         $rules = [
             'dry-run'=>'', 'rollback'=>'[0-9]{14}-[0-9a-f]{12}', 'rate'=>'(?:0\.[1-9]|[1-9]|10)',
-        ] + ($charts ? ['pages'=>'(?:[1-9]|10)', 'cleanup-only'=>'', 'check-api'=>''] : [
+        ] + ($charts ? ['pages'=>'(?:[1-9]|10)', 'cleanup-only'=>'', 'check-api'=>'', 'allow-empty-slides'=>''] : [
             'scope'=>'(?:hot|recent|all)', 'limit'=>'[1-9][0-9]{0,6}', 'resume'=>'[0-9]{14}-[0-9a-f]{12}',
         ]);
         $options = [];
@@ -42,6 +42,9 @@ final class Command
         if (isset($options['check-api']) && count($options) !== 1) {
             throw new RuntimeException('--check-api 需单独执行');
         }
+        if (isset($options['cleanup-only'], $options['allow-empty-slides'])) {
+            throw new RuntimeException('--allow-empty-slides 只能用于同步热榜');
+        }
         return $options;
     }
 
@@ -61,14 +64,15 @@ final class Command
         }
         $batch = $options['resume'] ?? date('YmdHis') . '-' . bin2hex(random_bytes(6));
         $config = require dirname(__DIR__, 2) . '/application/database.php';
-        $s = new Store($config, isset($options['dry-run']), $batch);
+        $s = new Store($config, isset($options['dry-run']), $batch, $charts && isset($options['dry-run']));
         echo Store::json(['batch_id'=>$batch, 'dry_run'=>$s->dry, 'database'=>$config['database'], 'state_dir'=>$s->directory]) . PHP_EOL;
         $stats = [];
         if (isset($options['rollback'])) {
             $s->rollback($options['rollback']);
         } elseif ($charts) {
             $ranking = new Rankings($s);
-            $stats = $api ? $ranking->sync(new Catalog($api), (int)($options['pages'] ?? 2)) : ['cleaned'=>$ranking->clean()];
+            $stats = $api ? $ranking->sync(new Catalog($api), (int)($options['pages'] ?? 2), isset($options['allow-empty-slides']))
+                : ['cleaned'=>$ranking->clean()];
         } else {
             $job = new Proofread($s, new Catalog($api));
             $stats = $job->run($options['scope'] ?? '', (int)($options['limit'] ?? 100), isset($options['resume']));
@@ -84,9 +88,12 @@ final class Command
             if ($charts) {
                 echo 'php ' . basename($argv[0]) . " --check-api\n";
             }
-            echo 'php ' . basename($argv[0]) . ($charts ? ' [--pages=2] [--cleanup-only]' :
+            echo 'php ' . basename($argv[0]) . ($charts ? ' [--pages=2] [--allow-empty-slides | --cleanup-only]' :
                 ' [--scope=hot|recent|all] [--limit=100] [--resume=BATCH_ID]') .
                 " [--rate=2] [--dry-run]\nphp " . basename($argv[0]) . " --rollback=BATCH_ID [--dry-run]\n";
+            if ($charts) {
+                echo "无合格轮播时默认保留原 9 级，--allow-empty-slides 允许下架全部未锁定的旧轮播。\n";
+            }
             return 0;
         }
         try {

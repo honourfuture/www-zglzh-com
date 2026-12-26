@@ -3,11 +3,13 @@ declare(strict_types=1);
 
 namespace Zglzh\Metadata;
 
+use RuntimeException;
+
 final class Cover
 {
-    private const MAX_BYTES = 3145728;
+    public const MAX_BYTES = 3145728;
 
-    public static function eligible(array $vod): bool
+    public static function eligible(array $vod, bool $landscape = false): bool
     {
         // 与海螺 module/banner.html 一致。非空的坏轮播图在前台不会回退到海报。
         $path = empty($vod['vod_pic_slide']) ? ($vod['vod_pic'] ?? '') : $vod['vod_pic_slide'];
@@ -27,26 +29,32 @@ final class Cover
         } else {
             return false;
         }
-        if (!$data || strlen($data) < 12288 || strlen($data) > self::MAX_BYTES) {
-            return false;
+        return $data && self::format($data, $landscape) !== null;
+    }
+
+    private static function format(string $data, bool $landscape): ?string
+    {
+        if (strlen($data) < 12288 || strlen($data) > self::MAX_BYTES) {
+            return null;
         }
         $size = @getimagesizefromstring($data);
-        if (!$size || min($size[0], $size[1]) < 360 || max($size[0], $size[1]) < 600
+        if (!$size || ($landscape && $size[0] <= $size[1]) || min($size[0], $size[1]) < 360 || max($size[0], $size[1]) < 600
             || max($size[0], $size[1]) > min($size[0], $size[1]) * 2.5 || $size[0] * $size[1] > 8000000) {
-            return false;
+            return null;
         }
         // 无 GD 时也检查结尾或容器长度，排除只有头部的截断图片。
         if (!(($size[2] === IMAGETYPE_JPEG && substr($data, -2) === "\xff\xd9")
             || ($size[2] === IMAGETYPE_PNG && substr($data, -8) === "IEND\xae\x42\x60\x82")
             || ($size[2] === IMAGETYPE_WEBP && unpack('V', substr($data, 4, 4))[1] + 8 === strlen($data)))) {
-            return false;
+            return null;
         }
+        $extension = [IMAGETYPE_JPEG=>'jpg', IMAGETYPE_PNG=>'png', IMAGETYPE_WEBP=>'webp'][$size[2]];
         if (!function_exists('imagecreatefromstring')) {
-            return true;
+            return $extension;
         }
         $image = @imagecreatefromstring($data);
         if (!$image) {
-            return false;
+            return null;
         }
         $colors = [];
         for ($x = 1; $x < 16; ++$x) {
@@ -54,7 +62,71 @@ final class Cover
                 $colors[imagecolorat($image, intdiv($size[0] * $x, 16), intdiv($size[1] * $y, 16))] = true;
             }
         }
-        return count($colors) >= 8;
+        return count($colors) >= 8 ? $extension : null;
+    }
+
+    // 按内容命名，不使用外部文件名，也不覆盖原有海报或人工轮播。预览只校验并计算路径。
+    public static function backdrop(string $data, bool $dry): string
+    {
+        $extension = self::format($data, true);
+        if (!$extension) {
+            throw new RuntimeException('TMDB 横图格式、完整性、尺寸或画质不合格');
+        }
+        $dir = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'upload' . DIRECTORY_SEPARATOR . 'vod';
+        if (realpath($dir) !== $dir || !is_dir($dir)) {
+            throw new RuntimeException('请检查站内 upload/vod 目录，不允许符号链接');
+        }
+        $name = 'tmdb-' . hash('sha256', $data) . '.' . $extension;
+        $relative = 'upload/vod/' . $name;
+        $file = $dir . DIRECTORY_SEPARATOR . $name;
+        if (is_link($file)) {
+            throw new RuntimeException('不允许使用指向轮播文件的符号链接');
+        }
+        if (file_exists($file)) {
+            if (!is_file($file) || @file_get_contents($file, false, null, 0, self::MAX_BYTES + 1) !== $data) {
+                throw new RuntimeException('轮播缓存文件冲突，请检查 upload/vod');
+            }
+            return $relative;
+        }
+        if (!is_writable($dir)) {
+            throw new RuntimeException('upload/vod 不可写');
+        }
+        if ($dry) {
+            return $relative;
+        }
+        // 同目录独占创建，应用站点属主、组和公开读权限后再原子发布。CLI 默认 umask 为 0077。
+        $tmp = $dir . DIRECTORY_SEPARATOR . '.tmdb-' . bin2hex(random_bytes(12)) . '.tmp';
+        $handle = @fopen($tmp, 'xb');
+        if (!$handle) {
+            throw new RuntimeException('无法创建轮播临时文件');
+        }
+        try {
+            $written = @fwrite($handle, $data) === strlen($data) && @fflush($handle);
+            if (!@fclose($handle) || !$written) {
+                throw new RuntimeException('写入轮播图片失败');
+            }
+            if (DIRECTORY_SEPARATOR === '/') {
+                $uid = fileowner($dir);
+                $gid = filegroup($dir);
+                if ($uid === false || $gid === false
+                    || (fileowner($tmp) !== $uid && (!function_exists('chown') || !@chown($tmp, $uid)))
+                    || (filegroup($tmp) !== $gid && (!function_exists('chgrp') || !@chgrp($tmp, $gid)))
+                    || !function_exists('chmod') || !@chmod($tmp, 0644)) {
+                    throw new RuntimeException('无法按 upload/vod 属主、组及 0644 权限保存轮播图');
+                }
+            }
+            if (!@rename($tmp, $file)) {
+                throw new RuntimeException('发布轮播图片失败');
+            }
+        } finally {
+            if (is_resource($handle)) {
+                fclose($handle);
+            }
+            if (is_file($tmp)) {
+                @unlink($tmp);
+            }
+        }
+        return $relative;
     }
 
     private static function publicIp(string $ip): bool

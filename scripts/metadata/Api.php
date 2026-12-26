@@ -33,9 +33,7 @@ final class Api
             if ($source === 'douban' && !$base) {
                 continue;
             }
-            if (!filter_var($base, FILTER_VALIDATE_URL) || parse_url($base, PHP_URL_SCHEME) !== 'https'
-                || array_intersect(['user','pass','query','fragment'], array_keys(parse_url($base)))
-                || preg_match('/[\r\n]/', $this->token[$source])) {
+            if (!self::validBase($base) || preg_match('/[\r\n]/', $this->token[$source])) {
                 throw new RuntimeException("$source 需要可信 HTTPS 基址，不可携带凭据、查询串或锚点");
             }
         }
@@ -50,6 +48,12 @@ final class Api
             throw new RuntimeException('TMDB_IP_VERSION 只接受 4、6 或 auto');
         }
         $this->resolve = $versions[$ip];
+    }
+
+    private static function validBase(string $base): bool
+    {
+        return filter_var($base, FILTER_VALIDATE_URL) && parse_url($base, PHP_URL_SCHEME) === 'https'
+            && !preg_match('/[\\\\?#]/', $base) && parse_url($base, PHP_URL_USER) === null;
     }
 
     public function doubanEnabled(): bool
@@ -68,14 +72,73 @@ final class Api
             }
             return strlen($line);
         };
+        if (isset($options[CURLOPT_MAXFILESIZE])) {
+            // 分块响应可能没有 Content-Length，接收时仍要限制内存用量。
+            $limit = $options[CURLOPT_MAXFILESIZE];
+            $buffer = '';
+            $options[CURLOPT_WRITEFUNCTION] = static function ($curl, $chunk) use (&$buffer, $limit) {
+                if (strlen($buffer) + strlen($chunk) > $limit) {
+                    return 0;
+                }
+                $buffer .= $chunk;
+                return strlen($chunk);
+            };
+        }
         if (!curl_setopt_array($curl, $options)) {
             throw new RuntimeException('cURL 选项设置失败');
         }
         $body = curl_exec($curl);
         $code = $body === false ? 0 : curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
         $errno = curl_errno($curl);
+        $mime = (string)curl_getinfo($curl, CURLINFO_CONTENT_TYPE);
         curl_close($curl);
-        return [$code, $body, $retry, $errno];
+        return [$code, $buffer ?? $body, $retry, $errno, $mime];
+    }
+
+    private function send(string $source, array $options): array
+    {
+        $options += [
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_USERAGENT => 'Zglzh-Metadata/1.0', CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_SSL_VERIFYPEER => true,
+        ];
+        if ($source === 'tmdb') {
+            $options[CURLOPT_IPRESOLVE] = $this->resolve;
+            $options[CURLOPT_PROXY] = $this->proxy;
+            if ($this->proxy !== '') {
+                $options[CURLOPT_NOPROXY] = '';
+            }
+        }
+        $wait = $this->next[$source] - microtime(true);
+        if ($wait > 0) {
+            usleep((int)ceil($wait * 1e6));
+        }
+        $this->next[$source] = microtime(true) + max(1 / $this->rate, $source === 'douban' ? 2 : 0);
+        return $this->transport ? ($this->transport)($options) : self::transfer($options);
+    }
+
+    public function backdrop(string $path): string
+    {
+        $base = rtrim(getenv('TMDB_IMAGE_BASE_URL') ?: 'https://image.tmdb.org/t/p', '/');
+        if (!self::validBase($base)) {
+            throw new RuntimeException('TMDB_IMAGE_BASE_URL 需要可信 HTTPS 基址，不可携带凭据、查询串或锚点');
+        }
+        if (!preg_match('~^/[a-z0-9_-]{1,160}\.(?:jpe?g|png|webp)$~iD', $path)) {
+            throw new RuntimeException('TMDB 横图路径无效');
+        }
+        // 图片域名与 API 可分别代理。只共享限速、代理和 IP 配置，不传鉴权或查询参数。
+        $response = $this->send('tmdb', [
+            CURLOPT_URL => $base . '/w1280' . $path, CURLOPT_HTTPHEADER => ['Accept: image/jpeg,image/png,image/webp'],
+            CURLOPT_CONNECTTIMEOUT => 4, CURLOPT_TIMEOUT => 10, CURLOPT_MAXFILESIZE => Cover::MAX_BYTES,
+        ]);
+        [$status, $body, , $errno] = $response;
+        if ($status !== 200 || $errno) {
+            throw new RuntimeException("TMDB 横图请求失败 HTTP $status cURL $errno");
+        }
+        if (!is_string($body) || $body === '' || strlen($body) > Cover::MAX_BYTES
+            || (isset($response[4]) && !preg_match('~^image/(?:jpeg|png|webp)(?:;|$)~i', $response[4]))) {
+            throw new RuntimeException('TMDB 横图响应大小或类型无效');
+        }
+        return $body;
     }
 
     public function request(string $path, array $params = [], string $source = 'tmdb'): array
@@ -92,25 +155,11 @@ final class Api
         }
         $options = [
             CURLOPT_URL => $this->base[$source] . $path . ($params ? '?' . http_build_query($params) : ''),
-            CURLOPT_HTTPHEADER => $headers, CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_HTTPHEADER => $headers,
             CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_TIMEOUT => 25, CURLOPT_ENCODING => '',
-            CURLOPT_USERAGENT => 'Zglzh-Metadata/1.0', CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_SSL_VERIFYPEER => true,
         ];
-        if ($source === 'tmdb') {
-            $options[CURLOPT_IPRESOLVE] = $this->resolve;
-            $options[CURLOPT_PROXY] = $this->proxy;
-            if ($this->proxy !== '') {
-                $options[CURLOPT_NOPROXY] = '';
-            }
-        }
         for ($attempt = 0; $attempt < 4; ++$attempt) {
-            $wait = $this->next[$source] - microtime(true);
-            if ($wait > 0) {
-                usleep((int)ceil($wait * 1e6));
-            }
-            $this->next[$source] = microtime(true) + max(1 / $this->rate, $source === 'douban' ? 2 : 0);
-            [$status, $body, $retry, $errno] = $this->transport
-                ? ($this->transport)($options) : self::transfer($options);
+            [$status, $body, $retry, $errno] = $this->send($source, $options);
             if ($status === 200) {
                 $json = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
                 if (is_array($json) && ($json['success'] ?? true) !== false) {

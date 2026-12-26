@@ -38,6 +38,30 @@ function checkCover(string $pic, bool $expected, string $slide = ''): void
 }
 
 try {
+    // 与真实 w1280 请求使用同一个入口。大竖图即使够海报门槛也不能作为新横图保存。
+    if (function_exists('imagejpeg')) {
+        foreach ([[1280,720,true], [720,1280,false], [439,552,false], [270,401,false], [1280,400,false]] as [$w,$h,$valid]) {
+            $fixture = imagecreatetruecolor($w, $h);
+            for ($x = 0; $x < $w; ++$x) {
+                imageline($fixture, $x, 0, $x, $h-1, ($x * 123457) & 0xffffff);
+            }
+            ob_start();
+            imagejpeg($fixture, null, 90);
+            $jpeg = ob_get_clean();
+            $result = null;
+            try {
+                $result = Cover::backdrop($jpeg, true);
+            } catch (\RuntimeException $e) {
+                if ($valid || strpos($e->getMessage(), '不合格') === false) {
+                    throw $e;
+                }
+            }
+            if (strlen($jpeg) < 12288 || ($valid ? substr($result, -4) !== '.jpg' : $result !== null)) {
+                throw new \RuntimeException("横图方向、尺寸或格式校验错误 $w x $h");
+            }
+            ++$checked;
+        }
+    }
     file_put_contents($path, $payload);
     checkCover($file, true);
     checkCover('/' . $file, true);
