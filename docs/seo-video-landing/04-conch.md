@@ -2,7 +2,7 @@
 
 [回总览](README.md) · [后端契约](03-backend.md) · [全部展示位额度](05-kw-rollout.md)
 
-以下链接是完整 ThinkPHP 模板源文件。当前仓库仅新增模板，不启用入口。渲染方式与既有 [kw/index.html](../../template/conch/html/kw/index.html) 保持一致，保留海螺公共资源、导航和页脚。
+下表列出实际挂载的服务器端模板。主题使用 [SeoLinks](../../application/common/model/SeoLinks.php) 读取展示数据。默认启用 P1，PHP-FPM 设置 `SEO_VIDEO_LANDING=0` 后切回旧模块并撤下新增公共入口，详见[上线清单](P1-operations.md)。
 
 | 相对 `template/conch/html/` 的文件 | 服务端赋值和页面内容 |
 |---|---|
@@ -25,7 +25,7 @@
 
 ## 4.2　挂载接口示例
 
-`SeoLinks` 是拟增模型，统一执行相关性、实时验证、去重、稳定轮换和限额。接口只返回展示值，模型侧生成站内地址。下面模拟“本片命中标签”及“本片其他看点”，示例假设上游已核验本片、标签和词。
+`SeoLinks` 已接入，统一执行相关性、实时验证、去重、稳定轮换和限额。接口只返回展示值，模型侧生成站内地址。下面模拟“本片命中标签”及“本片其他看点”，示例假设上游已核验本片、标签和词。
 
 ```php
 $seoBlocks = [
@@ -42,11 +42,11 @@ $seoBlocks = [
 ];
 ```
 
-部署时先用软开关控制展示位，两个广场是否存在分别判断。`more` 无目标传 `[]`。输出后重置变量，避免同一模板后续 include 误用前一块。已有的 `$movieLinks` 为“锚文本 ⇒ URL”关联数组，适配时转为 `[['label'=>…, 'url'=>…]]`，不要重查同片。
+当前用软开关控制展示位，两个广场是否存在分别判断。`more` 无目标传 `[]`。输出后重置变量，避免同一模板后续 include 误用前一块。已有的 `$movieLinks` 为“锚文本 ⇒ URL”关联数组，适配时转为 `[['label'=>…, 'url'=>…]]`，不要重查同片。
 
 ### 首页
 
-`index/index.html` 在 `module/hots` 之后替换现有长尾模块，静态生成和普通请求都执行模板。`$seoHomeEnabled` 由站点配置注入，静态任务也要有值。
+`index/index.html` 在 `module/hots` 之后替换现有长尾模块，静态生成和普通请求都执行模板。`$seoHomeEnabled` 由 `model('SeoLinks')->enabled()` 在页面内取得，静态任务使用同一逻辑。
 
 ```html
 {if !empty($seoHomeEnabled)}
@@ -69,7 +69,9 @@ $seoBlocks = [
 $seoBlocks = model('SeoLinks')->blocks('type', ['type_id'=>(int)$obj['type_id']]);
 
 $filters = array_intersect_key($param, array_flip(['area','year','class','lang','page']));
-$seoBlocks = model('SeoLinks')->blocks('show', ['type_id'=>(int)$obj['type_id'], 'filters'=>$filters]);
+$seoBlocks = model('SeoLinks')->blocks('show', [
+    'type_id'=>(int)$obj['type_id'], 'filters'=>$filters, 'ids'=>$seoPageIds,
+]);
 
 $seoBlocks = model('SeoLinks')->blocks('detail', [
     'vod_id'=>(int)$obj['vod_id'], 'type_id'=>(int)$obj['type_id'], 'own'=>$movieTerms['links'] ?? [],
@@ -92,11 +94,11 @@ $seoBlocks = model('SeoLinks')->blocks('search', [
 ]);
 
 $seoBlocks = model('SeoLinks')->blocks('kw', [
-    'vod_id'=>(int)$vod['vod_id'], 'type_id'=>(int)$vod['type_id'], 'exclude_slug'=>$term['slug'],
+    'vod_id'=>(int)$obj['vod_id'], 'type_id'=>(int)$obj['type_id'], 'exclude_slug'=>$term['slug'],
 ]);
 ```
 
-在模板中放入上面的 PHP 行时用 `{php}…{/php}` 包裹。如果在控制器中赋值，直接 `$this->assign('seoBlocks',$seoBlocks)`。每个位置只 include 一次。
+筛选页从当前 36 条结果循环收集 `$seoPageIds`，仅反查本页影片，空结果隐藏。单片词的实际模板还包含由控制器生成的 `keywordJson`，按当前词、频道、原详情和面包屑构造 WebPage 图谱。选集和往期节目只输出已核验的站内播放 URL。每个位置只 include 一次。
 
 ```html
 {include file="module/seo-links"}
@@ -105,7 +107,7 @@ $seoBlocks = model('SeoLinks')->blocks('kw', [
 
 ### 导航、页脚与 XML
 
-菜单用第一段，页脚用第二段。入口开关由同一份有效清单生成，禁止在公共模板中无条件执行全表统计。页脚链接放在隐藏手机端的 `hl-map-nav` 之外。
+菜单与页脚分别通过 `menu('tag')` 和 `menu('kw')` 控制下列入口。数据由两个模型先行复核，禁止在公共模板中无条件执行全表统计。页脚链接放在隐藏手机端的 `hl-map-nav` 之外。
 
 ```html
 {notempty name="hasTag"}
@@ -117,7 +119,7 @@ $seoBlocks = model('SeoLinks')->blocks('kw', [
 {/notempty}
 ```
 
-下段放到 `rss/baidu.html`、`rss/google.html` 原 `rss/longtail` 后、`</urlset>` 前。`sitemapItems` 读取发布清单，返回 `[['label'=>'…','url'=>'https://www.zglzh.com/tag/…html']]`，含有内容的两个广场各一次。原长尾片段仍负责单片 URL。
+以下是已接入的片段示意，位于 `rss/baidu.html`、`rss/google.html` 原 `rss/longtail` 后、`</urlset>` 前。`sitemapItems` 读取发布清单，返回 `[['label'=>'…','url'=>'https://www.zglzh.com/tag/…html']]`，含有内容的两个广场各一次。原长尾片段仍负责单片 URL。
 
 ```html
 {php}
@@ -127,7 +129,7 @@ $tagItems = model('VodTagPage')->sitemapItems('urlset');
 {include file="rss/tag"}
 ```
 
-下段放 `rss/index.html` 现有长尾循环后、`</channel>` 前。仅取最近有实质更新的条目。三处均应受入口开关保护，清单缺失时传空数组，保留原 RSS 及既有影片、文章、单片词。
+下段位于 `rss/index.html` 现有长尾循环后、`</channel>` 前。仅取最近有实质更新的条目。`Rss` 控制器会先传入有效的 `$kwItems` 和 `$tagItems`，模板直接渲染时才执行下述查询。三处均受入口开关保护，清单缺失时传空数组，保留原 RSS 及既有影片、文章、单片词。
 
 ```html
 {php}

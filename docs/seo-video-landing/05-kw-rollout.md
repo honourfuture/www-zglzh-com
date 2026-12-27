@@ -2,16 +2,11 @@
 
 本章是对[电影长尾词现行流程](../movie-longtail.md)的改造设计。批次预检已复用公开的 `canPublish()`、`filterPublicTypes()`、`MovieKeywords::blocked()`，原 `publicTypes()` 保留游客组读取逻辑。文中配额、开关、接口和监控阈值均为建议值。模板文件需要接线，线上任务仍按原参数运行。不要把 70 个候选标签直接当作已审核页面，也不要对当前 CLI 传入大于 100 的 `--top`。
 
-## 5.1　先改读写边界，再加词
+## 5.1　P1 已实现的读写边界
 
-**最容易误下线旧词的操作是按四个频道各跑一轮同步。** [LongtailPool::publish](../../scripts/metadata/LongtailPool.php) 读取全站启用行和本轮可能复用的旧行，将缺席词改为 `status=0`。即使 `source=manual`，也只有重新入选才会保留该来源。四个频道应共用一次锁、一次全量目标集合、一次事务和一个可回滚批号。
-
-| 现有位置 | 现状及建议修改 |
-|---|---|
-| [LongtailCommand.php](../../scripts/metadata/LongtailCommand.php)、[CurrentMovies.php](../../scripts/metadata/CurrentMovies.php) | 老模式保留 `--top=96`（范围 6–100）、`--per-movie=8`（范围 6–12）、每片至少 6 词。新增站外 `LONGTAIL_PROFILE`，未配置走原模式，命名阶段仅允许下表的硬编码配额。启用新模式时拒绝与旧总数参数混用，更新帮助。已启用非电影词时，旧模式实写应立即中止，避免配置丢失导致整池回退。 |
-| `scripts/metadata/CurrentVideos.php`、`MovieKeywords.php`（前者拟增） | 提取共用遍历和打分逻辑，保留 `CurrentMovies::movieTypeIds()` 的电影语义，[采集程序](../../scripts/sources/VodImporter.php) 也在调用它。新选择器按 `mac_type.type_pid` 从 1、2、3、4 分别下钻，验证根名称、`type_mid=1`、启用状态，防循环、缺根、跨根及预告解说混入。影片真实 `type_id` 常为子分类，不能直接用 `v.type_id IN (1,2,3,4)` 或依赖可能缺失的 `type_id_1`。 |
-| [VodLongtail.php](../../application/common/model/VodLongtail.php) | `active()` 全站只取前 100 行，`popularLinks()` 达 6 条即停。保留旧 `home()/detail()/relatedLinks()/sitemap()/resolve()` 入口。抽出批量校验函数，公开按分类、影片 ID、游标取词的方法。首页参数化限额，详情继续按片查，相关词不再截取全站前 100 后找本片。Sitemap 独立遍历，不受展示限额影响。 |
-| [LongtailRecommendations.php](../../application/common/model/LongtailRecommendations.php)、[Kw.php](../../application/index/controller/Kw.php)、[kw/index.html](../../template/conch/html/kw/index.html) | 推荐器的 `movieTypes()` 和推荐理由、标题中的“相关电影”“上映”“主演”等都有电影假设。按当前片根分类召回，保留每组至多 48 个候选、前 32 部批量验源、最多展示 12 张卡片。名称换成“同类剧集”“相关节目”“相近动漫”等，演员、嘉宾、配音身份分别核验。 |
+- [LongtailCommand](../../scripts/metadata/LongtailCommand.php) 保留旧电影入口的 `--top` 和 `--per-movie`。只有设置 `LONGTAIL_PROFILE=P1` 才启用四类，此时拒绝旧参数。未指定模式且启用池已含非电影词，命令中止。每次同步按一次锁、一个全站目标池、一份前后快照写入。切勿分别运行四次替换。
+- [CurrentVideos](../../scripts/metadata/CurrentVideos.php) 按分类父链归根，缺根中止。依次保留仍合格的旧词、保护人工词、加入新词，按 `96/18/12/18` 封顶。新词按可选的七天额度跨根轮流发放。原 [CurrentMovies](../../scripts/metadata/CurrentMovies.php) 继续为旧任务及采集提供电影分类。
+- [VodLongtail](../../application/common/model/VodLongtail.php) 按行 ID 游标分批读取，整批无效也继续。按根、影片和分类过滤，先实时验源再排序，展示上限独立于读取窗口。详情保留旧 slug。新版 [推荐器](../../application/common/model/LongtailRecommendations.php) 优先同类，跨类只在题材或演职员有交集时补充，最多两部。
 
 ### 新词怎样选
 
@@ -34,31 +29,7 @@
 
 沿用 [Store](../../scripts/metadata/Store.php) 库级锁、站外状态目录与 `--dry-run`。新模式以旧启用池为基础，先剔除确实失效的作品和承诺，再加入新词。合格词掉榜只调低展示权重，连续两周无需求才评估退场。根分类异常、异常空池、权限快照读失败、选片期间资料变化或非预期淘汰超过旧池 10% 时停止提交并报警。已知版权、权限或下架失效必须由实时校验立即屏蔽，不能被留存期或熔断保护。
 
-以下为 `LongtailCommand::run()` 非回滚分支的拟议伪代码。集合键与现有存储层保持一致，写入前重新核对所有保留影片。
-
-```php
-$pool = $selector->retainEligible($previous, $profile);
-$seen = array_fill_keys(array_map([MovieKeywords::class, 'key'], array_column($pool, 'keyword')), true);
-foreach ($quotas as $rootId => $cap) {
-    foreach ($selector->candidatesForRoot($rootId) as $row) {
-        if ($selector->full($rootId, $cap, $pool)) {
-            break;
-        }
-        $key = MovieKeywords::key($row['keyword']);
-        if ($key === '' || isset($seen[$key]) || MovieKeywords::blocked($key)
-            || !$selector->accepts($row, $pool)) {
-            continue;
-        }
-        $slug = sha1($row['vod_id'] . '/' . $key);
-        $pool[$slug] = $selector->asPoolRow($row, $slug);
-        $seen[$key] = true;
-    }
-}
-$selector->checkMoviesAndQuotas($pool, $previous);
-$summary = $table->change($pool, $now, null) + $summary;
-```
-
-`asPoolRow()` 只返回原表字段 `vod_id,keyword,slug,intent,source,score,status`，沿用 PDO 的字符串形式，批号和时间由存储层补齐。无需改旧表枚举或唯一索引。新鲜度、保留期及近七天新增数从成功批次的站外历史和审计快照统计，不能用随打分变化的 `updated_at` 代替首次入选时间。
+[LongtailPool](../../scripts/metadata/LongtailPool.php) 从七天内未撤销审计快照计算新增量。重新启用计入额度，仅修改权重不计。发布事务锁定当前池并核对读取时的全池快照。人工词失效时前台先隐藏，命令中止待复核。原表枚举、唯一键和 slug 规则保持不变。回滚从最近一次仍生效的变更批次开始，出现冲突返回 2。
 
 ## 5.2　展示位和相关性
 
@@ -104,16 +75,10 @@ ORDER BY t.score DESC, m.hot_rank ASC, t.id DESC LIMIT 96;
 
 1. [baidu.html](../../template/conch/html/rss/baidu.html) 与 [google.html](../../template/conch/html/rss/google.html) 均为 `urlset`，在现有 `rss/longtail` 后加入 `rss/tag`，输出 `url/loc`。[index.html](../../template/conch/html/rss/index.html) 是 RSS 2.0，必须在 `channel` 内以 RSS 模式加入 `item/title/link/guid`。三个入口保留原影片及文章。统一用 `mac_canonical_url()` 及 XML 实体转义。只提交有内容的广场、可索引标签首屏和有效长尾详情，排除排序、搜索、别名、历史版本、非 200 及 noindex。分页靠真实上一页、下一页链接发现。
 2. `VodLongtail::sitemap()` 需要单独按 `id > 上次最大ID ORDER BY id LIMIT 100` 迭代，游标按读取行推进，整批都不合格仍继续。放量后从一致发布快照离线生成清单，避免每个 XML 请求扫描并校验全池。RSS 只保留近期变化，完整清单走 Sitemap。以真实页面重要变化写 `lastmod`，无法确定就省略。
-3. [robots.txt](../../robots.txt) 目前仅列 `/rss/index.xml`。建议额外声明根目录 `https://www.zglzh.com/sitemap-seo.xml`。按标签、长尾拆为同域根目录下带批号的 `sitemap-tag-批号-001.xml`、`sitemap-kw-批号-001.xml` 等。每片按 10,000 URL 或未压缩 40 MB 先到为准，低于协议的 50,000 URL 和 50 MB 上限。新分片先写临时文件、解析、抽测，再替换索引，保留上版以便撤回。索引直接指向分片，不能嵌套索引。见 [Google 站点地图规范](https://developers.google.com/search/docs/crawling-indexing/sitemaps/build-sitemap?hl=zh-cn)及[索引文件说明](https://developers.google.com/search/docs/crawling-indexing/sitemaps/large-sitemaps?hl=zh-cn)。
-4. [All::pageCacheKey](../../application/common/controller/All.php) 仅对 `kw/index` 使用路径。扩展到两个广场和 `tag/detail`，保留 Host、PC/WAP、站点 `cache_flag`、模板版本，并使用校验后的路径、激活版本、页号和允许的排序。忽略追踪参数。先核验状态再读缓存。`load_page_cache()` 命中会直接输出退出，`label_fetch($tpl,0)` 仍会写缓存。建议排序页走独立 `fetch()` 并在响应中设置 `noindex,follow`，避免与热度默认页共用缓存。临时数据异常返回 503 并告警，避免误判为永久下线。
-5. [LongtailRefresh::purge](../../scripts/metadata/LongtailRefresh.php) 的整页白名单建议改为下列片段，保留原 Redis 前缀、域名、端口、站点标识及 PC/WAP 边界。新增数据键用独立的 `{flag}_seo_links_{版本}_{摘要}`，也要限定前缀及完整格式。灰度期可按白名单清理，放量前按变动影片、受影响标签、分类和版本收窄范围，避免每轮刷新所有播放页。
-
-   ```text
-   _(index/index|vod/(type|show|detail|play|search)|kw/(index|hub)|tag/(index|detail)|rss/(index|baidu|google))_
-   ```
-
-6. [SourceRefresh::selector](../../scripts/sources/SourceRefresh.php) 会覆盖默认选择器。采集、删除、权限变化及线路变化需按受影响 ID 反查标签与长尾，重算新旧分类映射，更新审核状态并失效对应缓存。匹配已部署的 `mac_tpl_fetch()` 自定义模板名。保留采集断点、其他站点、同前缀近似键。使用现有 `SCAN` 游标及分批删除，禁止清空整个 Redis。
-7. `LongtailPool::refresh()` 只消费 `target='longtail'`。标签发布器也须保存待刷新状态，提交后共用刷新服务。持锁读取待办批次，重建清单、清缓存，`view.index=2` 时沿用本机 HTTPS、`CURLOPT_RESOLVE`、证书检查及 `bb` 任务，验证 HTTP 200、生成链接、文件非空、修改时间与入口内容。只有全部成功才标记已刷新。失败保留待办，零变更时重试。站外静态 XML、独立 WAP 或 CDN 需分别失效。现有 `--refresh-only` 不会自行确认新增标签批次。
+3. [robots.txt](../../robots.txt) 声明现有的 RSS、百度和 Google 三个 XML 入口，保留搜索和 API 抓取限制。P1 从当前有效版本动态产生清单，未发布静态分片索引。RSS 仅纳入七天内更新的新增类型条目。百度及 Google 收录可索引首屏、两个有效广场和合格长尾。
+4. [All::landingPage](../../application/common/controller/All.php) 按路径、有效数据摘要、页号、排序与版本读取缓存。请求先复核影片、权限和页面状态，响应保留 noindex。原长尾详情仍用已有路径缓存键。
+5. [LongtailRefresh](../../scripts/metadata/LongtailRefresh.php) 按前缀、站点标识和域名白名单分批清理，覆盖两广场、片单、详情、播放、筛选、频道、搜索、首页和三份 XML。[SourceRefresh](../../scripts/sources/SourceRefresh.php) 采集时同时清列表、广场和 XML，域名替换保持定向刷新。自定义模板名需额外核对选择器，禁止清空 Redis。
+6. 标签与长尾按各自审计目标领取待办。刷新只确认开始前已提交的待办。静态首页模式下使用本机 HTTPS 触发 bb，检查证书、HTTP 状态、生成链接、文件大小、修改时间、首页标识和入口。失败保留待办，用对应命令的 `--refresh-only` 补刷。
 
 ## 5.4　灰度节奏、观测与回滚
 
@@ -122,7 +87,7 @@ ORDER BY t.score DESC, m.hot_rank ASC, t.id DESC LIMIT 96;
 | 阶段 | 电影 / 电视剧 / 综艺 / 动漫 | 启用词合计 | 标签页上限 | 七天最多新增长尾 / 标签 | 上线范围 |
 |---|---|---:|---:|---:|---|
 | 基线 | 96 / 0 / 0 / 0 | 96 | 0 | 0 / 0 | 记录近 28 天数据，隔离库对照预览，保留旧页 |
-| P1 | 96 / 18 / 12 / 18 | 144 | 8 | 24 / 4 | 两个广场、详情及标签与长尾互链，开放少量首页入口 |
+| P1 | 96 / 18 / 12 / 18 | 144 | 8 | 24 / 4 | 各展示位已接入，按可用数据和软开关展示。按两周计划分批扩大入口。 |
 | P2 | 108 / 66 / 24 / 42 | 240 | 16 | 32 / 4 | 首页双区、频道、筛选、导航页脚 |
 | P3 | 192 / 144 / 48 / 96 | 480 | 32 | 60 / 4 | 增加播放、搜索，复核各子类和无结果页 |
 | P4 | 384 / 288 / 96 / 192 | 960 | 70 | 80 / 6 | 仅扩充已验证的意图和有独立内容的标签 |
@@ -144,6 +109,4 @@ ORDER BY t.score DESC, m.hot_rank ASC, t.id DESC LIMIT 96;
 
 ### 本次核查和后续验收
 
-本章的 20 个本地链接、5 行分项配额合计及 PHP 示例语法检查通过。示例引用的选择器方法属于设计接口，需要实现后才能执行。本机 PHP 7.4.3 执行旧 CLI 的 `--help`，确认参数边界。现有离线测试 `scripts/tests/movie-keywords.php`（60 项）、`longtail-refresh.php`、`longtail-template.php`、`source-refresh.php` 全部退出 0。CLI 提示 Redis 模块重复加载。这组测试使用模拟传输和缓存，未访问生产 Redis、重建生产首页或改写词池。
-
-正式接线后补充隔离库回归，覆盖第 101 条及之后的词、整批失效仍翻游标、四类缺根保护、季号和重名、旧人工词保护、游客权限变化、空片单与合并、缓存命中后的实时下架、静态首页、三份 XML、两批倒序回滚及冲突中止。上述验收尚待实施，收录和流量效果需上线后测量。
+本次按 P1 总量实施，展示位按第 5.2 节均已挂载，其他阶段配额未开启。操作步骤见[星河上线清单](P1-operations.md)，测试范围见[验证记录](validation.md)。上线后再观察抓取、收录和流量。

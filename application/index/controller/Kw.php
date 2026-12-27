@@ -3,6 +3,7 @@ namespace app\index\controller;
 
 use app\common\model\Vod;
 use app\common\model\VodLongtail;
+use app\common\util\VideoLanding;
 use think\Response;
 
 class Kw extends Base
@@ -15,6 +16,9 @@ class Kw extends Base
 
     public function index()
     {
+        if (in_array(request()->pathinfo(), ['kw','kw/'], true)) {
+            return $this->hub();
+        }
         // 路径是唯一身份来源。禁止通过 ?slug= 覆盖、混用其他扩展名或借用未知参数拼出新页面。
         if (!preg_match('~^kw/([a-f0-9]{40})\.html$~D', request()->pathinfo(), $match)) {
             return $this->notFound();
@@ -32,9 +36,34 @@ class Kw extends Base
         $term = $page['term'];
         $vod = Vod::withPublicScores([$page['vod']])[0];
         $related = model('LongtailRecommendations')->findRelated($vod, $term);
-        $data = $this->presentation($vod, $term, $page['sources']);
-        $this->assign($data + $model->relatedLinks($term) + ['related'=>$related]);
+        $data = $this->presentation($vod, $term, $page['sources'], (int)$page['root_id']);
+        $data['keywordJson'] = VideoLanding::keywordJson($data);
+        $fallback = model('SeoLinks')->enabled() ? [] : $model->relatedLinks($term);
+        $this->assign($data + $fallback + ['related'=>$related]);
         return Response::create($this->label_fetch('kw/index', 0), 'html', 200);
+    }
+
+    private function hub()
+    {
+        $query = request()->get(false);
+        $route = VideoLanding::parse(request()->pathinfo(), $query['sort'] ?? 'hot');
+        if (!$route) {
+            return $this->notFound();
+        }
+        try {
+            $links = model('SeoLinks');
+            $blocks = $links->hub('kw');
+            if (!$blocks) {
+                return $this->notFound();
+            }
+            if ($route['normalize'] || isset($query['sort'])) {
+                return Response::create('', 'html', 301, ['Location'=>$route['path'], 'Cache-Control'=>'no-store']);
+            }
+            $data = VideoLanding::hub('kw', $blocks) + ['hasTag'=>$links->hasTag()];
+            return Response::create($this->landingPage('kw/hub', $data, $route), 'html', 200);
+        } catch (\Throwable $error) {
+            return $this->landingUnavailable($error);
+        }
     }
 
     private function notFound()
@@ -54,7 +83,7 @@ class Kw extends Base
         return mb_strlen($text, 'UTF-8') > $length ? mb_substr($text, 0, $length - 1, 'UTF-8') . '…' : $text;
     }
 
-    private function presentation(array $vod, array $term, array $lines): array
+    private function presentation(array $vod, array $term, array $lines, int $rootId): array
     {
         $types = model('Type')->getCache('type_list');
         $category = $vod['type'];
@@ -77,6 +106,7 @@ class Kw extends Base
         foreach (['vod_year','vod_area','vod_class','vod_actor','vod_director','vod_pubdate','vod_name'] as $field) {
             $vod[$field] = self::text($vod[$field], 120);
         }
+        $descriptionText = strip_tags($vod['vod_blurb'] . ' ' . $vod['vod_content']);
         $vod['vod_content'] = self::text($vod['vod_content'], 360) ?: self::text($vod['vod_blurb'], 255);
         $first = static function ($value) {
             return trim(preg_split('/[,，、;；\/／|]+/u', $value)[0]);
@@ -89,7 +119,24 @@ class Kw extends Base
         $conditions = array_values(array_filter([$year, $area, $genre, $actor ? $actor . '出演' : '', $director ? $director . '执导' : '']));
         $word = $term['keyword'];
         $name = '《' . $vod['vod_name'] . '》';
-        if ($term['intent'] === 'watch') {
+        $episodes = [];
+        if ($rootId !== 1 && preg_match('/选集|往期节目|多少集|总集数/u', $word)) {
+            // 只用同一条线路中实际可播放的集号。多源重复集数不能相加。
+            $best = [];
+            foreach ($lines as $line) {
+                if (count($line['episodes'] ?? []) > count($best['episodes'] ?? [])) {
+                    $best = $line;
+                }
+            }
+            foreach ($best['episodes'] ?? [] as $item) {
+                $episodes[] = ['label'=>$item['label'], 'url'=>mac_url_vod_play($vod, ['sid'=>$best['sid'], 'nid'=>$item['nid']])];
+            }
+            $guide = preg_match('/多少集|总集数/u', $word) ? $name . '共 ' . (int)$vod['vod_total'] . ' 集。'
+                : $name . '可按' . ($rootId === 3 ? '期' : '集') . '选择播放，也可在详情页切换线路。';
+        } elseif (preg_match('/(嘉宾|主持|配音)(?:名单|阵容|是谁)/u', $word, $role)
+            && preg_match('/' . $role[1] . '(?:名单|阵容|人)?\s*[：:]\s*([^。；;\r\n]+)/u', $descriptionText, $names)) {
+            $guide = $name . '的' . $role[1] . '有' . self::text($names[1], 120) . '。';
+        } elseif ($term['intent'] === 'watch') {
             $guide = $name . '收录了 ' . count($lines) . ' 条播放线路。可直接播放，或在影片详情中选择线路。';
         } elseif (preg_match('/评分/u', $word) && $vod['display_score']) {
             $guide = $name . '的' . $vod['score_source'] . '评分为 ' . $vod['display_score'] . ' 分。';
@@ -100,7 +147,7 @@ class Kw extends Base
         } elseif (preg_match('/上映/u', $word) && ($vod['vod_pubdate'] || $year)) {
             $guide = $name . '的上映时间为' . ($vod['vod_pubdate'] ?: $year) . '。';
         } elseif ($term['intent'] === 'combo' || preg_match('/^类似|同类型|什么类型/u', $word)) {
-            $guide = '从' . $name . '出发，按题材、年代和演职员寻找相关电影。';
+            $guide = '从' . $name . '出发，按题材、年代和演职员寻找相关' . ($rootId === 1 ? '电影' : '作品') . '。';
         } else {
             $guide = '了解' . $name . '的故事和演职员，查看影片资料与相关作品。';
         }
@@ -108,7 +155,7 @@ class Kw extends Base
         $facts = implode('、', array_filter([$year, $area, $genre, $actor ? $actor . '主演' : '']));
         $description = self::text($word . '。' . ($facts ? $facts . '。' : '') . ($vod['vod_content'] ?: $guide), 150);
         $canonicalUrl = mac_canonical_url(VodLongtail::url($term['slug']));
-        return ['obj'=>$vod] + compact('term','canonicalUrl','keywords','description','guide','categoryName',
+        return ['obj'=>$vod] + compact('rootId','episodes','term','canonicalUrl','keywords','description','guide','categoryName',
             'categoryUrl','detailUrl','playUrl','sources','conditions');
     }
 }

@@ -71,8 +71,8 @@ try {
     $db->exec("CREATE TABLE $type (type_id INT PRIMARY KEY, type_pid INT,type_name VARCHAR(32),
         type_status INT DEFAULT 1, type_mid INT DEFAULT 1) DEFAULT CHARSET=utf8");
     $db->exec("INSERT INTO $type(type_id,type_pid,type_name) VALUES (1,0,'电影'),(20,1,'动作片')");
-    $insert = $db->prepare("INSERT INTO $vod(vod_id,vod_name,vod_en,vod_content,vod_pic,vod_play_url,vod_down_url)
-        VALUES (?, 'https://fengbao12.com/', ?, 'https://fengbao12.com/', ?, ?, ?)");
+    $insert = $db->prepare("INSERT INTO $vod(vod_id,vod_name,vod_en,vod_content,vod_pic,vod_play_url,vod_down_url,
+        vod_plot_name,vod_plot_detail) VALUES (?, 'https://fengbao12.com/', ?, 'https://fengbao12.com/', ?, ?, ?, '', '')");
     $insert->execute([1, 'alpha', 'https://pic.feifeixiang.com/a.jpg',
         '1$https://fengbao12.com/a?token=secret#2$http://fengbao12.com/b$$$正片$https://old.test/v', 'http://lzidw.com/1']);
     $insert->execute([2, 'beta', 'upload/vod/1.jpg', 'http://s1.fengbao9.com/1', '']);

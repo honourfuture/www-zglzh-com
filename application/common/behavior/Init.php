@@ -75,14 +75,12 @@ class Init
                 config('template.view_path','');
             }
         }
-        // 后台每次保存伪静态设置都会重写 route.php。只为前台 /kw/ 前缀注册独立规则。
-        $keywordRoute = ENTRANCE === 'index' && strpos(request()->pathinfo(), 'kw/') === 0;
-        if ($keywordRoute) {
-            \think\Route::import([
-                'kw/<slug>$' => ['kw/index', ['ext'=>'html'], ['slug'=>'[0-9a-f]{40}']],
-            ]);
+        // 后台重建 route.php 时保留两个前台前缀，其他入口继续遵循站点伪静态开关。
+        $rules = ENTRANCE === 'index' ? \app\common\util\VideoLanding::routes(request()->pathinfo()) : [];
+        if ($rules) {
+            \think\Route::import($rules);
         }
-        config('url_route_on', $keywordRoute || $config['rewrite']['route_status']);
+        config('url_route_on', !empty($rules) || $config['rewrite']['route_status']);
         if(empty($config['app']['pathinfo_depr'])){
             $config['app']['pathinfo_depr'] = '/';
         }

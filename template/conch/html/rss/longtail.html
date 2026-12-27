@@ -1,4 +1,4 @@
-{php}$kwItems = model('VodLongtail')->sitemap();{/php}
+{php}$kwItems = $kwItems ?? model('VodLongtail')->sitemap();{/php}
 {foreach name="kwItems" item="kwItem"}
 <url><loc>{$kwItem.url|htmlspecialchars}</loc></url>
 {/foreach}

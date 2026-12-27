@@ -69,6 +69,17 @@
                                 </div>
                             </div>
                             {include file="ads/ads-sw"}
+                            {if model('SeoLinks')->enabled()}
+                            {php}
+                            $seoBlocks = model('SeoLinks')->blocks('search', [
+                                'ids'=>array_column($results['list'] ?? [], 'vod_id'),
+                                'empty'=>empty($__PAGING__['record_total']),
+                                'word'=>is_string($param['wd'] ?? null) ? $param['wd'] : '',
+                            ]);
+                            {/php}
+                            {include file="module/seo-links"}
+                            {php}unset($seoBlocks);{/php}
+                            {else/}
                             {empty name="$__PAGING__.record_total"}
                             <div class="hl-rb-head clearfix">
                                 <h3 class="hl-rb-title">近期热门</h3>
@@ -83,6 +94,7 @@
                                 </ul>
                             </div>
                             {/empty}
+                            {/if}
                         </div>
                     </div>
                     <div class="hl-col-xs-12 hl-col-md-30w hl-col-lg-3 hl-hidden-xs">

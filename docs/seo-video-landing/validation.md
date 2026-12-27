@@ -2,7 +2,59 @@
 
 [回方案首页](README.md) · [生成与准入规范](02-generation.md) · [DDL 与 PHP 文件清单](03-backend.md) · [全部展示位](05-kw-rollout.md)
 
-## 范围
+## P1 标签发布与撤回
+
+基于 `83a97cf` 增加[标签发布命令](../../scripts/sync-video-tags.php)、[自定义审核文件与模式校验](../../scripts/metadata/TagCommand.php)、[版本和审计事务](../../scripts/metadata/TagPool.php)、[调度入口](../../scripts/deploy/run-sync-video-tags.sh)及[环境示例](../../scripts/deploy/video-tags.env.example)。[预检与发布](../../scripts/metadata/TagCandidates.php)共用去重、权限、分类和线路检查。实写再按入选主键复查并比较证据摘要。缺少信号表时使用有效周月点击与最近更新时间兜底，不创建信号表。
+
+**“国产在更剧集”退出 P1。** 原样本最近更新日为 2026-12-02，已超出 2026-12-27 预检时的 14 天窗口，合格数为 0。保留 `mainland-ongoing-dramas` 原有的大陆地区与 `ongoing=true` 条件，避免用已完结、总集数不明或过期剧集兑现“在更”承诺。默认两批均排除此词。站外文件即使包含该词也标记 `p1_ongoing_hold`，新词待审，旧在线词下线，移除检索别名。待重新确认至少 6 部可播作品、近期更新与总集数证据齐全后，再单独复审解除限制。
+
+在显式指定的独立 MySQL 5.7.26 测试库执行 `php scripts/tests/tag-pool.php`，PHP 7.4.3 和 8.2.35 均通过。测试使用随机前缀、MyISAM 影片表与 InnoDB 标签表，结束后移除测试表。缓存和静态首页仅用内存回调。
+
+| 检查 | 结果 |
+|---|---|
+| 预览与补刷 | 默认预览首批 4 页，`--limit=8` 预览两批。无表时预览不建表、不建状态目录、不刷新。单独补刷也不建表。同步锁冲突立即停止。 |
+| 发布 | 56 条合成影片按作品键去重，8 张片单共 48 项映射。热度、评分、最新三种第一名符合预期。零变化时不切版。站外改稿校验摘要、已用别名和片单重合度。 |
+| 审计与回滚 | 每个受影响的标签写入一条 `target='tag_page', vod_id=0` 快照。模拟审计写入失败，页面、别名和新映射均未提交。刷新故障保留待办，补刷不改长尾审计。倒序恢复两批，新增页保留墓碑，重发不复用历史版本。越序、页面冲突、别名冲突及旧映射不可播均退出 2，保留现场。 |
+| 降级 | 已发布页面仅余 5 部可播作品时撤下并移除别名。恢复资格后可经对应批号撤回。 |
+
+## P1 端到端回归
+
+基线为 `83a97cf`。本次使用临时目录中单独初始化、仅绑定本机的 MySQL 5.7.26，库名显式包含 `test`，测试账号只获得临时库权限。PHP 7.4.3、PHP 8.2.35 各执行 32 次，均为 32 通过、0 失败。每轮包含 27 个 PHP 脚本、3 个额外参数组合、Node 播放器测试和 Bash 部署模拟。PHP 7.4 本机 CLI 启动时已有 Redis 模块重复加载提示。所有新旧回归使用隔离配置、临时文件和模拟外部响应。线上验收见[星河 P1 清单](P1-operations.md)。
+
+| 验证入口 | 通过范围 |
+|---|---|
+| [video-keywords.php](../../scripts/tests/video-keywords.php) | 原电影任务生成 96 词，P1 保持旧行与地址，补至 96/18/12/18。按周限额、缺根、重名、季号、人工词、标签占词、承诺失效、前 100 条全部失效后读取第 101 条及以后、跨类推荐、两批倒序回滚、冲突停止和旧模式防误覆盖。 |
+| [tag-web.php](../../scripts/tests/tag-web.php)、[longtail-page.php](../../scripts/tests/longtail-page.php) | 482 条合成影片、真实控制器、文件缓存、两广场和单片页。首屏、第二页、第 20 页与越界，三排序、301/404、canonical、noindex、JSON-LD、切版、旧路由兼容、禁播与撤回权限后旧缓存失效。 |
+| [seo-links.php](../../scripts/tests/seo-links.php) | 编译海螺挂载模板，实测首页新旧分支、四类配额、频道父链、深页筛选结果 ID、详情与播放、标签和单片双向推荐、别名精确匹配、搜索兜底、同日稳定与空池隐藏。 |
+| [seo-feeds.php](../../scripts/tests/seo-feeds.php) | 原始三份 XML 含影片与文章循环，真实 RSS、详情及播放控制器。RSS 11 项，百度、Google 各 13 个页面链接，另查 Google 7 个播放地址。逐条核对 200、可索引、无重定向及重复，验证 XML 特殊字符与 GUID。旧详情和播放用最小正文模板，不请求视频源。 |
+| [longtail-refresh.php](../../scripts/tests/longtail-refresh.php)、[source-refresh.php](../../scripts/tests/source-refresh.php) | 隔离 Redis 3.0.504 实测站点前缀、分页/排序、广场、播放和 XML 清理，重复清理返回 0，保留其他站、近似键、采集断点。另用模拟 SCAN 验证空页、分批与失败。bb 以模拟 HTTP 和临时文件检查证书选项、状态、写入、首页标识和缺失入口，未触发真实静态化。 |
+
+旧 `source-jobs.php` 的合成记录显式填入两列必填剧情字段以适配严格 SQL 模式。旧电影模板回归显式关闭展示开关，长尾页测试给游客添加播放权限，另保留撤权测试。原 70 条候选通过离线校验。生产数据库、Redis、首页、私有配置、定时任务、站外缓存、收录和线上性能不在本轮执行范围内。
+
+### 在独立测试环境复跑
+
+在仓库根目录运行。通过进程环境设置本机隔离实例的 `MACCMS_DB_HOSTNAME=127.0.0.1`、`MACCMS_DB_HOSTPORT`、`MACCMS_DB_DATABASE`、`MACCMS_DB_USERNAME`、`MACCMS_DB_PASSWORD`。不要使用业务库账号或自定义 DSN。部分测试会创建随机前缀的持久测试表，退出时清理。只有单独启动测试 Redis 后才设置 `SOURCE_TEST_REDIS_PORT`，未设置则仅跑模拟缓存路径。
+
+```bash
+set -euo pipefail
+unset LONGTAIL_PROFILE LONGTAIL_WEEKLY_LIMIT
+export SEO_VIDEO_LANDING=1 MACCMS_DB_DSN=''
+php scripts/preview-video-tags.php --validate docs/seo-video-landing/examples-20.json docs/seo-video-landing/extra-50.json
+for test in scripts/tests/*.php; do
+    if [[ $test == scripts/tests/video-tag-ddl.php ]]; then
+        php "$test" --local-temp
+    else
+        php "$test"
+    fi
+done
+php scripts/tests/longtail-recommendations.php --without-signals
+php scripts/tests/public-scores.php --without-signals
+php scripts/tests/public-scores.php --empty-rank
+node scripts/tests/movie-player.js
+bash scripts/tests/source-deploy.sh
+```
+
+## 原设计阶段范围
 
 基于 `0656346`，新增离线候选 20＋50 条、JSON Schema、三张表 DDL、只读 PHP 脚本、规则与视图工具、7 份海螺模板、两个回归测试和设计文档。把 `VodLongtail::canPublish` 和 `MovieKeywords::blocked` 的可见性改为 public，并将 `publicTypes` 内已有的游客条件提取为可传入游客组的纯过滤方法。没有接管路由、改写 SEO 配置、创建持久表、修改视频、同步生产词池或上线入口。
 

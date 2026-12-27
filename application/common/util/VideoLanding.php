@@ -106,7 +106,7 @@ final class VideoLanding
         }
         $meta = self::meta($heading, $heading . '｜电影、电视剧、综艺与动漫', $description,
             $heading . ',电影,电视剧,综艺,动漫', MAC_PATH . $kind . '/', array_values($items), [], false);
-        return $meta + ['seoBlocks'=>$blocks];
+        return $meta + ['seoBlocks'=>$blocks, 'noindex'=>false];
     }
 
     public static function detail(array $tag, array $films, int $page, int $total, string $sort, array $blocks): array
@@ -144,6 +144,30 @@ final class VideoLanding
             'films'=>$films, 'sorts'=>$sorts, 'pager'=>$pager, 'pageNo'=>$page, 'pages'=>$pages, 'noindex'=>!$default];
     }
 
+    /** 单片词页回答一个具体问题，面包屑与页面实际导航一致，不推断未经核验的角色或评分。 */
+    public static function keywordJson(array $page): string
+    {
+        $url = $page['canonicalUrl'];
+        $name = $page['term']['keyword'];
+        $crumbs = [
+            ['@type'=>'ListItem','position'=>1,'name'=>'首页','item'=>mac_canonical_url(MAC_PATH)],
+            ['@type'=>'ListItem','position'=>2,'name'=>$page['categoryName'],'item'=>mac_canonical_url($page['categoryUrl'])],
+            ['@type'=>'ListItem','position'=>3,'name'=>$name,'item'=>$url],
+        ];
+        return self::graph([
+            ['@type'=>'WebPage','@id'=>$url . '#page','url'=>$url,'name'=>$name,'description'=>$page['description'],
+                'about'=>['@type'=>'CreativeWork','name'=>$page['obj']['vod_name'],'url'=>mac_canonical_url($page['detailUrl'])],
+                'breadcrumb'=>['@id'=>$url . '#crumbs']],
+            ['@type'=>'BreadcrumbList','@id'=>$url . '#crumbs','itemListElement'=>$crumbs],
+        ]);
+    }
+
+    private static function graph(array $nodes): string
+    {
+        return json_encode(['@context'=>'https://schema.org', '@graph'=>$nodes],
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+    }
+
     private static function meta(string $heading, string $title, string $description, string $keywords,
                                  string $path, array $items, array $faq, bool $detail): array
     {
@@ -178,8 +202,7 @@ final class VideoLanding
             $graph[] = ['@type'=>'FAQPage', '@id'=>$canonicalUrl . '#faq', 'isPartOf'=>['@id'=>$canonicalUrl . '#page'],
                 'mainEntity'=>$questions];
         }
-        $jsonLd = json_encode(['@context'=>'https://schema.org', '@graph'=>$graph],
-            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        $jsonLd = self::graph($graph);
         return compact('title','heading','description','keywords','canonicalUrl','jsonLd','crumbs');
     }
 }

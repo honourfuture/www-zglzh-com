@@ -8,34 +8,26 @@ class LongtailRecommendations extends Base
 {
     protected $name = 'vod';
 
-    // 以主片所属电影树为界。部分采集记录的 type_id_1 为空，不能据此判断父分类。
-    private static function movieTypes(array $types, int $id): array
+    private const CHANNELS = [1=>'电影', 2=>'电视剧', 3=>'综艺', 4=>'动漫'];
+
+    // 旧电影库可指定非标准根。扩展类别只认已核验的编号和名称。
+    private static function channels(array $types, int $typeId): array
     {
-        $seen = [];
-        while (isset($types[$id]) && !empty($types[$id]['type_pid'])) {
-            if (isset($seen[$id])) {
-                return [];
-            }
-            $seen[$id] = true;
-            $id = (int)$types[$id]['type_pid'];
-        }
-        $root = (string)getenv('LONGTAIL_MOVIE_TYPE_ID');
-        if (!isset($types[$id]) || ($root !== '' ? (int)$root !== $id : strpos($types[$id]['type_name'], '电影') === false)
-            || (int)($types[$id]['type_status'] ?? 1) !== 1
-            || (int)($types[$id]['type_mid'] ?? 1) !== 1) {
+        $root = VodLongtail::root($types, $typeId);
+        $old = (string)getenv('LONGTAIL_MOVIE_TYPE_ID');
+        $name = $types[$root]['type_name'] ?? '';
+        if (!$root || (($old !== '' ? (int)$old !== $root : strpos($name, '电影') === false)
+            && (self::CHANNELS[$root] ?? '') !== $name)) {
             return [];
         }
-        $movies = [$id => $types[$id]];
-        do {
-            $count = count($movies);
-            foreach ($types as $key => $type) {
-                if (isset($movies[$type['type_pid']]) && (int)($type['type_status'] ?? 1) === 1
-                    && (int)($type['type_mid'] ?? 1) === 1 && !preg_match('/预告|解说|花絮|剪辑/u', $type['type_name'])) {
-                    $movies[$key] = $type;
-                }
+        $result = [];
+        foreach (VodLongtail::playableTypes($types) as $id=>$type) {
+            $other = VodLongtail::root($types, $id);
+            if ($other === $root || (isset(self::CHANNELS[$other]) && $types[$other]['type_name'] === self::CHANNELS[$other])) {
+                $result[$id] = $type + ['channel'=>$types[$other]['type_name'], 'cross'=>$other !== $root];
             }
-        } while ($count < count($movies));
-        return $movies;
+        }
+        return $result;
     }
 
     private static function tokens(string $text): array
@@ -88,6 +80,7 @@ class LongtailRecommendations extends Base
         }
         return Vod::withPublicScores($query->where('v.vod_id', 'in', $ids)->where('v.type_id', 'in', $types)
             ->where('v.vod_status', 1)->where('v.vod_lock', 0)->where('v.vod_copyright', 0)
+            ->where('v.vod_points', 0)->where('v.vod_points_play', 0)
             ->where('v.vod_jumpurl', '')->where('v.vod_pwd', '')->where('v.vod_pwd_play', '')
             ->where('v.vod_play_from', '<>', '')->where('v.vod_play_url', '<>', '')->select());
     }
@@ -95,7 +88,7 @@ class LongtailRecommendations extends Base
     public function findRelated(array $vod, array $term): array
     {
         $typeId = (int)$vod['type_id'];
-        $types = VodLongtail::publicTypes(self::movieTypes(model('Type')->getCache('type_list') ?: [], $typeId));
+        $types = self::channels(model('Type')->getCache('type_list') ?: [], $typeId);
         $players = config('vodplayer');
         if (!isset($types[$typeId]) || !$players) {
             return [];
@@ -127,26 +120,31 @@ class LongtailRecommendations extends Base
             $director = array_intersect($directors, self::tokens($row['vod_director']));
             $genre = array_intersect($genres, self::tokens($row['vod_class']));
             $area = array_intersect($areas, self::tokens($row['vod_area']));
+            $target = $types[$row['type_id']];
+            $channel = $target['channel'];
+            if ($target['cross'] && !$actor && !$director && !$genre) {
+                continue;
+            }
             if ($actor) {
-                $facts[reset($actor) . '也有出演'] = $castFocus ? 100 : 36;
+                $facts[reset($actor) . (in_array($channel, ['综艺','动漫'], true) ? '也在演职表中' : '也有出演')] = $castFocus ? 100 : 36;
             }
             if ($director) {
                 $facts[reset($director) . '执导'] = $directorFocus ? 100 : 28;
             }
             if ($genre) {
-                $facts['同为' . preg_replace('/片$/u', '', reset($genre)) . '片'] = $genreFocus ? 100 : 30;
+                $facts['同为' . preg_replace('/片$/u', '', reset($genre)) . '题材'] = $genreFocus ? 100 : 30;
             } elseif ($typeId === (int)$row['type_id'] && $types[$typeId]['type_pid']) {
                 $facts['同属' . $types[$typeId]['type_name']] = $genreFocus ? 54 : 21;
             }
-            if ($area) {
-                $facts['同为' . reset($area) . '电影'] = $periodFocus ? 30 : 9;
+            if ($area && !$target['cross']) {
+                $facts['同为' . reset($area) . $channel] = $periodFocus ? 30 : 9;
             }
-            if ($year && $row['vod_year'] == $year) {
-                $facts['同为' . $year . '年电影'] = $periodFocus ? 42 : 12;
+            if ($year && $row['vod_year'] == $year && !$target['cross']) {
+                $facts['同为' . $year . '年' . $channel] = $periodFocus ? 42 : 12;
             }
             $heat = max((int)($row['rank_week'] ?? 0), (int)($row['rank_popular'] ?? 0));
             if ($heat > 0) {
-                $facts[!empty($row['rank_week']) ? '本周热榜' : '人气榜电影'] =
+                $facts[!empty($row['rank_week']) ? '本周热榜' : '人气榜' . $channel] =
                     ($term['intent'] === 'watch' ? 65 : 12) + min(12, (int)log($heat, 2));
             }
             if (!$facts) {
@@ -155,6 +153,10 @@ class LongtailRecommendations extends Base
             arsort($facts);
             $row['reason'] = key($facts);
             $weight = array_sum($facts);
+            if ($target['cross']) {
+                $row['reason'] = $channel . ' · ' . $row['reason'];
+                $weight = min(25, $weight);
+            }
             if (strpos($keyword, '评分') !== false) {
                 $weight += 5 * $row['display_score'];
             }
@@ -174,11 +176,15 @@ class LongtailRecommendations extends Base
         $streams = Db::name('Vod')->where('vod_id', 'in', $shortlist)
             ->column('vod_play_from,vod_play_url', 'vod_id');
         $result = [];
+        $crossCount = 0;
         $names = [self::titleKey($vod['vod_name']) => true];
         foreach ($shortlist as $id) {
             $row = $ranked[$id]['row'];
             $name = self::titleKey($row['vod_name']);
             if (!$name || isset($names[$name]) || empty($streams[$id]) || !MoviePlayback::sources($streams[$id], $players, true)) {
+                continue;
+            }
+            if ($types[$row['type_id']]['cross'] && ++$crossCount > 2) {
                 continue;
             }
             $names[$name] = true;

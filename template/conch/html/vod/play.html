@@ -84,6 +84,13 @@
                 <div class="hl-col-xs-12 hl-col-md-70w hl-col-lg-9">
                     <div class="hl-rb-left hl-marg-right50 clearfix">
                         {include file="module/related"}
+                        {if empty($obj['vod_lock']) && empty($obj['vod_copyright']) && empty($popedom['trysee'])}
+                            {php}
+                            $seoBlocks = model('SeoLinks')->blocks('play', ['vod_id'=>$obj['vod_id'], 'type_id'=>$obj['type_id']]);
+                            {/php}
+                            {include file="module/seo-links"}
+                            {php}unset($seoBlocks);{/php}
+                        {/if}
                         {include file="module/comment"}
                     </div>
                 </div>

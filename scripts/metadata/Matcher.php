@@ -3,48 +3,25 @@ declare(strict_types=1);
 
 namespace Zglzh\Metadata;
 
+use app\common\util\LongtailWords;
+
+require_once dirname(__DIR__, 2) . '/application/common/util/LongtailWords.php';
+
 final class Matcher
 {
-    // 保留续集序号、年份和“导演剪辑版”等标识。季号只从检索词移除，匹配时另行核对。
-    private const SUFFIX = '~[\s._\-·：:]*[【（\[(]?\s*(?:'
-        . '第\s*([零〇一二两三四五六七八九十0-9]{1,3})\s*季|(?<![a-z])s(?:eason)?\s*([0-9]{1,3})'
-        . '|全集|完结|国语|粤语|普通话|国粤双语|中英双字|中字|中文字幕|超清|高清|蓝光'
-        . '|(?<![a-z])(?:hd|bd|tc|4k|720p|1080p|2160p))'
-        . '(?:版)?\s*[】）\])]?\s*$~iu';
-
     public static function cleanTitle(string $name): string
     {
-        return self::parseTitle($name)[0];
+        return LongtailWords::parseTitle($name)[0];
     }
 
     public static function season(string $name): int
     {
-        return self::parseTitle($name)[1];
+        return LongtailWords::parseTitle($name)[1];
     }
 
     public static function titleKey(string $name): string
     {
         return self::key(self::cleanTitle($name));
-    }
-
-    private static function parseTitle(string $name): array
-    {
-        $title = trim(html_entity_decode(strip_tags($name), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-        $season = 0;
-        while (preg_match(self::SUFFIX, $title, $match)) {
-            if (isset($match[1])) {
-                $digits = strtr($match[1] ?: ($match[2] ?? ''), [
-                    '零'=>'0', '〇'=>'0', '一'=>'1', '二'=>'2', '两'=>'2', '三'=>'3', '四'=>'4',
-                    '五'=>'5', '六'=>'6', '七'=>'7', '八'=>'8', '九'=>'9',
-                ]);
-                $parts = explode('十', $digits);
-                $number = count($parts) === 1 ? (int)$digits : (int)($parts[0] ?: 1) * 10 + (int)$parts[1];
-                // 零季、合并季或无法解释的标记不能当作未标季号处理。
-                $season = ($season !== 0 || !$number || count($parts) > 2) ? -1 : $number;
-            }
-            $title = trim(substr($title, 0, -strlen($match[0])));
-        }
-        return [$title, $season];
     }
 
     public static function mediaType(array $vod): string
@@ -88,7 +65,7 @@ final class Matcher
 
     public static function match(array $vod, array $candidates): array
     {
-        [$title, $season] = self::parseTitle($vod['vod_name'] ?? '');
+        [$title, $season] = LongtailWords::parseTitle($vod['vod_name'] ?? '');
         $key = self::key($title);
         $media = self::mediaType($vod);
         $types = ($vod['type_name'] ?? '') . ' ' . ($vod['parent_name'] ?? '');
@@ -105,7 +82,7 @@ final class Matcher
             $id = (int)($candidate['id'] ?? 0);
             $kind = $candidate['media_type'] ?? '';
             $date = self::year($candidate['year'] ?? '');
-            [$name, $titleSeason] = self::parseTitle($candidate['title'] ?? '');
+            [$name, $titleSeason] = LongtailWords::parseTitle($candidate['title'] ?? '');
             $candidateSeason = (int)($candidate['season'] ?? 0) ?: $titleSeason;
             $genres = $candidate['genres'] ?? [];
             $pinned = $source === 'douban' && $doubanId > 0 && $doubanId === $id;

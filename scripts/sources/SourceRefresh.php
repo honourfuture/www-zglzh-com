@@ -96,7 +96,7 @@ final class SourceRefresh
                     if (isset($pages[urldecode($m[1])])) {
                         $matches[] = $key;
                     }
-                } elseif ($collect && preg_match("~^(?:{$site}(?:[a-f0-9]{32}|data_count)$|{$host}(?:index/index|vod/(?:index|type|show)|kw/index|rss/(?:index|baidu|google))_)~D", $key)) {
+                } elseif ($collect && preg_match("~^(?:{$site}(?:[a-f0-9]{32}|data_count|seo_links_[0-9]+_[a-f0-9]{32})$|{$host}(?:index/index|vod/(?:index|type|show|search)|kw/(?:index|hub)|tag/(?:index|detail)|rss/(?:index|baidu|google))_)~D", $key)) {
                     // 采集改变排序和新片列表。站内列表数据只有 32 位摘要，不能从键反推影片。
                     $matches[] = $key;
                 }

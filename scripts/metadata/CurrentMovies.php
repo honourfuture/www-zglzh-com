@@ -30,6 +30,11 @@ final class CurrentMovies
         return self::movieTypeIds($types);
     }
 
+    public function typeIds(): array
+    {
+        return $this->types;
+    }
+
     // 采集健康检查与长尾词共用同一套已启用视频分类口径。
     public static function movieTypeIds(array $types): array
     {
@@ -152,13 +157,26 @@ final class CurrentMovies
         return $row;
     }
 
-    public function pool(int $limit, int $perMovie): array
+    public function pool(int $limit, int $perMovie, array $previous = [], array $seen = []): array
     {
-        $pool = $seen = [];
+        $pool = $manual = [];
+        foreach ($previous as $slug=>$term) {
+            if ($term['source'] !== 'manual') {
+                continue;
+            }
+            $key = MovieKeywords::key($term['keyword']);
+            if (!$key || MovieKeywords::blocked($key) || isset($seen[$key]) || count($pool) >= $limit) {
+                throw new RuntimeException('人工词重复、被屏蔽或超过上限，请先复核');
+            }
+            $seen[$key] = true;
+            $pool[$slug] = $term;
+            $manual[$term['vod_id']] = ($manual[$term['vod_id']] ?? 0) + 1;
+        }
         foreach ($this->candidates() as $id=>$score) {
-            $take = min($perMovie, $limit - count($pool));
-            if ($take < 6) {
-                break;
+            $reserved = $manual[$id] ?? 0;
+            $take = min($perMovie - $reserved, $limit - count($pool));
+            if ($take <= 0 || $take + $reserved < 6) {
+                continue;
             }
             $vod = $this->movie($id);
             if (!$vod) {
@@ -189,7 +207,7 @@ final class CurrentMovies
                     break;
                 }
             }
-            if (count($selected) < 6) {
+            if (count($selected) + $reserved < 6) {
                 $this->store->review(['vod_id'=>$id, 'reason'=>'insufficient_unique_keywords']);
                 continue;
             }

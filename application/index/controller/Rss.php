@@ -12,20 +12,27 @@ class Rss extends Base
 
     public function index()
     {
-        $html = $this->label_fetch('rss/index');
-        echo $html;
+        $this->feed('index');
     }
 
     public function baidu()
     {
-        $html = $this->label_fetch('rss/baidu');
-        echo $html;
+        $this->feed('baidu');
     }
 
     public function google()
     {
-        $html = $this->label_fetch('rss/google');
-        echo $html;
+        $this->feed('google');
+    }
+
+    // 与前台共用实时准入清单。先复核再读整页缓存，避免影片已下架而 XML 仍引用旧词或片单。
+    private function feed(string $name): void
+    {
+        $enabled = model('SeoLinks')->enabled();
+        $tagFeedMode = $name === 'index' ? 'rss' : 'urlset';
+        $kwItems = model('VodLongtail')->sitemap($enabled && $tagFeedMode === 'rss');
+        $tagItems = $enabled ? model('VodTagPage')->sitemapItems($tagFeedMode) : [];
+        echo $this->landingPage('rss/' . $name, compact('kwItems', 'tagItems', 'tagFeedMode'), []);
     }
 
     public function so()

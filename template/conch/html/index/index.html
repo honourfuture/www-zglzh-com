@@ -8,12 +8,19 @@
 <body>
 {include file="public/head"}
 {include file="module/banner"}
-<div id="conch-content" class="conch-content">
+{php}$seoHomeEnabled = model('SeoLinks')->enabled();{/php}
+<div id="conch-content" class="conch-content" data-seo-home="{if $seoHomeEnabled}p1{else/}legacy{/if}">
     <div class="conch-ctwrap">
         {include file="module/nanos"}
         {include file="module/hots"}
-        {php}$movieLinks = model('VodLongtail')->home();{/php}
-        {include file="module/movie-longtail"}
+        {if $seoHomeEnabled}
+            {php}$seoBlocks = model('SeoLinks')->blocks('home');{/php}
+            {notempty name="seoBlocks"}<div class="container">{include file="module/seo-links"}</div>{/notempty}
+            {php}unset($seoBlocks);{/php}
+        {else/}
+            {php}$movieLinks = model('VodLongtail')->home();{/php}
+            {include file="module/movie-longtail"}
+        {/if}
         <div class="container">{include file="ads/ads-all"}</div>
         {include file="module/weeks"}
         {include file="module/vods"}

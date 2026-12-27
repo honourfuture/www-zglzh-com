@@ -14,6 +14,9 @@
 {elseif in_array($obj.type_id, explode(',',$conch['type']['class']['id']))}
 {include file="vod/typeclass"}
 {else/}{include file="vod/typeother"}{/if}
+{php}$seoBlocks = model('SeoLinks')->blocks('type', ['type_id'=>$obj['type_id']]);{/php}
+{notempty name="seoBlocks"}<div class="container">{include file="module/seo-links"}</div>{/notempty}
+{php}unset($seoBlocks);{/php}
 {include file="public/foot"}
 </body>
 </html>

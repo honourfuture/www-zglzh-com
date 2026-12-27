@@ -1,51 +1,26 @@
 <?php
 namespace Zglzh\Metadata;
 
+use app\common\util\LongtailWords;
+
 require_once __DIR__ . '/Matcher.php';
 
 final class MovieKeywords
 {
-    private static function normalize(string $text): string
-    {
-        $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $text = mb_convert_kana($text, 'asKV', 'UTF-8');
-        $text = preg_replace('/[\p{Cf}《》]+/u', '', strtr($text, ['・'=>'·', '•'=>'·', '—'=>'-']));
-        $text = preg_replace('/[\s\p{Z}\p{C}]+/u', ' ', $text);
-        // 中文采集数据常夹有多余空格。保留英文姓名、片名及缩写中的单词间隔。
-        return preg_replace('/(?<![\p{Latin}0-9.]) | (?![\p{Latin}0-9])/u', '', $text);
-    }
-
     public static function key(string $text): string
     {
-        return mb_strtolower(preg_replace('/[^\p{L}\p{N}]+/u', '', self::normalize($text)), 'UTF-8');
+        return LongtailWords::key($text);
     }
 
     public static function blocked(string $key): bool
     {
-        static $site, $extra, $words;
-        if (!isset($site)) {
-            $config = require dirname(__DIR__, 2) . '/application/extra/maccms.php';
-            $site = implode(',', [
-                $config['app']['filter_words'] ?? '', $config['collect']['vod']['filter'] ?? '',
-                '色情,成人视频,裸聊,博彩,赌场,下注,破解,盗版,网盘,磁力,种子下载,加微信,加群,xxx,sex,http,www',
-            ]);
-        }
-        if ($extra !== getenv('LONGTAIL_BLOCK_WORDS')) {
-            $extra = getenv('LONGTAIL_BLOCK_WORDS');
-            $words = array_map([self::class, 'key'], preg_split('/[,，、;；\r\n]+/u', $site . ',' . $extra));
-        }
-        foreach ($words as $word) {
-            if ($word !== '' && strpos($key, $word) !== false) {
-                return true;
-            }
-        }
-        return false;
+        return LongtailWords::blocked($key);
     }
 
     // 字段只取一个值。标题、别名和演员字段不能自行引入版本、价格或外链承诺。
     private static function field(string $raw, int $max = 32, bool $list = true): string
     {
-        $text = self::normalize($raw);
+        $text = LongtailWords::normalize($raw);
         if (preg_match('/^n\/a(?:[,、;|]|$)/iu', $text)) {
             return '';
         }
@@ -62,6 +37,48 @@ final class MovieKeywords
     public static function title(string $raw): string
     {
         return self::field(Matcher::cleanTitle(mb_convert_kana($raw, 'as', 'UTF-8')), 80, false);
+    }
+
+    public static function videoTitle(string $raw, int $root): string
+    {
+        $raw = mb_convert_kana($raw, 'as', 'UTF-8');
+        $title = self::title($raw);
+        $season = $root === 1 ? 0 : Matcher::season($raw);
+        if ($season < 0 || $title === '') {
+            return '';
+        }
+        return $title . ($season ? '第' . $season . '季' : '');
+    }
+
+    /** 每个意图只给第一个有证据的问法。播出年份和地区只用明确资料。 */
+    public static function videoTerms(array $vod, int $root, string $title, array $lines): array
+    {
+        $area = self::field($vod['vod_area'], 12);
+        $genre = self::field($vod['vod_class'], 14);
+        $year = preg_match('/^\d{4}$/D', $vod['vod_year']) && $vod['vod_year'] >= 1888 && $vod['vod_year'] <= date('Y')
+            ? $vod['vod_year'] : '';
+        $category = [1=>'电影', 2=>'电视剧', 3=>'综艺', 4=>'动漫'][$root];
+        $intro = [1=>'剧情介绍', 2=>'剧情介绍', 3=>'节目简介', 4=>'故事简介'][$root];
+        $watch = [1=>'播放线路', 2=>'选集', 3=>'往期节目', 4=>'选集'][$root];
+        $info = [1=>'演员表', 2=>'多少集', 3=>'嘉宾名单', 4=>'故事简介'][$root];
+        $choices = ['watch'=>[$title . $watch], 'info'=>array_unique([$title . $info, $title . $intro])];
+        if ($area && $genre && ($year || $root > 2)) {
+            $subject = preg_replace('/(电影|电视剧|综艺|动漫|片)$/u', '', $genre) . $category;
+            $choices['combo'] = [($root < 3 ? $year : '') . $area . $subject . $title];
+        }
+        $terms = [];
+        foreach ($choices as $intent=>$variants) {
+            $weight = ['watch'=>99, 'info'=>96, 'combo'=>93][$intent];
+            foreach ($variants as $keyword) {
+                $term = compact('keyword','intent','weight') + ['source'=>'template'];
+                if (mb_strlen($keyword, 'UTF-8') <= 96
+                    && \app\common\model\VodLongtail::supported($term, $vod, $lines)) {
+                    $terms[] = $term;
+                    break;
+                }
+            }
+        }
+        return $terms;
     }
 
     public static function generate(array $vod, array $suggestions = []): array
@@ -125,7 +142,7 @@ final class MovieKeywords
             $add($name . '评分', 'info', 89, [$name . '评分多少']);
         }
         // HD、正片、零积分本身均不能证明是完整、未删减或免费版本。
-        $remark = self::normalize($vod['vod_remarks'] ?? '');
+        $remark = LongtailWords::normalize($vod['vod_remarks'] ?? '');
         $complete = in_array($remark, ['完整版', '高清完整版', 'HD完整版'], true);
         if ($actor !== '') {
             $add($actor . '主演的《' . $name . '》' . ($complete ? '完整版' : ''), 'combo', 87);

@@ -2,9 +2,11 @@
 <html lang="zh-CN">
 <head>
 {include file="public/meta"}
-<title>{$term.keyword|htmlspecialchars} - {if $term.intent=='watch'}播放线路与相关电影{elseif $term.intent=='info'}影片资料与延伸片单{else/}选片指南与相关推荐{/if} - {$maccms.site_name|htmlspecialchars}</title>
+{php}$rootId = $rootId ?? 1; $kwKind = [1=>'电影',2=>'剧集',3=>'节目',4=>'动漫'][$rootId] ?? '作品';{/php}
+<title>{$term.keyword|htmlspecialchars} - {if $term.intent=='watch'}播放线路与相关{$kwKind}{elseif $term.intent=='info'}影片资料与延伸片单{else/}选片指南与相关推荐{/if} - {$maccms.site_name|htmlspecialchars}</title>
 <meta name="keywords" content="{$keywords|htmlspecialchars}" />
 <meta name="description" content="{$description|htmlspecialchars}" />
+{notempty name="keywordJson"}<script type="application/ld+json">{php}echo $keywordJson;{/php}</script>{/notempty}
 {include file="public/include"}
 </head>
 <body>
@@ -56,9 +58,9 @@
                 <h3>剧情与演职员</h3>
                 {/if}
                 <dl>
-                    {if $term.intent=='info' && !empty($obj['vod_pubdate'])}<dt>上映</dt><dd>{$obj.vod_pubdate|htmlspecialchars}</dd>{/if}
+                    {if $term.intent=='info' && !empty($obj['vod_pubdate'])}<dt>{if $rootId==1}上映{else/}播出{/if}</dt><dd>{$obj.vod_pubdate|htmlspecialchars}</dd>{/if}
                     {notempty name="obj.vod_director"}<dt>导演</dt><dd>{$obj.vod_director|htmlspecialchars}</dd>{/notempty}
-                    {notempty name="kwActors"}<dt>主演</dt><dd>{$kwActors|htmlspecialchars}</dd>{/notempty}
+                    {notempty name="kwActors"}<dt>{if $rootId==1}主演{else/}演职人员{/if}</dt><dd>{$kwActors|htmlspecialchars}</dd>{/notempty}
                     <dt>剧情</dt><dd>{$obj.vod_content|mac_default='暂无剧情简介'|htmlspecialchars}</dd>
                 </dl>
             </div>
@@ -68,10 +70,18 @@
             </div>
         </article>
 
+        {notempty name="episodes"}
+        <section class="hl-row-box hl-movie-searches">
+            <div class="hl-rb-head clearfix"><h2 class="hl-rb-title">{if $rootId==3}往期节目{else/}选集播放{/if}</h2></div>
+            <ul>{foreach name="episodes" item="episode"}
+                <li><a class="hl-bg-subs" href="{$episode.url|htmlspecialchars}">{$episode.label|htmlspecialchars}</a></li>
+            {/foreach}</ul>
+        </section>
+        {/notempty}
         {notempty name="related"}
         <section class="hl-row-box">
             <div class="hl-rb-head clearfix">
-                <h2 class="hl-rb-title">{if $term.intent=='watch'}接着看{elseif $term.intent=='combo'}相关片单{else/}关联电影{/if}</h2>
+                <h2 class="hl-rb-title">{if $term.intent=='watch'}接着看{elseif $term.intent=='combo'}相关片单{else/}关联{$kwKind}{/if}</h2>
             </div>
             <ul class="hl-kw-picks hl-kw-cols-{if count($related)<=8}4{elseif count($related)<=10}5{else/}6{/if}">
                 {foreach name="related" item="kwFilm"}
@@ -97,9 +107,18 @@
         </section>
         {/notempty}
 
+        {if !empty($term['slug']) && model('SeoLinks')->enabled()}
+        {php}
+        $seoBlocks = model('SeoLinks')->blocks('kw', [
+            'vod_id'=>$obj['vod_id'], 'type_id'=>$obj['type_id'], 'exclude_slug'=>$term['slug'],
+        ]);
+        {/php}
+        {include file="module/seo-links"}
+        {php}unset($seoBlocks);{/php}
+        {else/}
         {notempty name="sameLinks"}
         <section class="hl-row-box hl-movie-searches">
-            <div class="hl-rb-head clearfix"><h2 class="hl-rb-title">这部电影的其他看点</h2></div>
+            <div class="hl-rb-head clearfix"><h2 class="hl-rb-title">本片其他看点</h2></div>
             <ul>
                 {foreach name="sameLinks" item="kwHref" key="kwText"}
                 <li><a class="hl-bg-subs" href="{$kwHref|htmlspecialchars}">{$kwText|htmlspecialchars}</a></li>
@@ -109,7 +128,7 @@
         {/notempty}
         {notempty name="hotLinks"}
         <section class="hl-row-box hl-movie-searches">
-            <div class="hl-rb-head clearfix"><h2 class="hl-rb-title">热门电影搜索</h2></div>
+            <div class="hl-rb-head clearfix"><h2 class="hl-rb-title">热门{$kwKind}搜索</h2></div>
             <ul>
                 {foreach name="hotLinks" item="kwHref" key="kwText"}
                 <li><a class="hl-bg-subs" href="{$kwHref|htmlspecialchars}">{$kwText|htmlspecialchars}</a></li>
@@ -117,6 +136,7 @@
             </ul>
         </section>
         {/notempty}
+        {/if}
     </div>
 </main>
 {include file="public/foot"}

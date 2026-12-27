@@ -21,6 +21,8 @@ foreach (range(1, 1200) as $i) {
     $affected[] = $mobile . 'vod/play_20261226_scores_page=1&sid=1&nid=' . $i . '&id=12';
 }
 $lists = [$data . md5('list'), $data . 'data_count', $host . 'index/index_20261226_scores_',
+    $data . 'seo_links_5_' . md5('list'), $host . 'tag/detail_hot_2', $mobile . 'kw/hub_1',
+    $host . 'tag/index_1', $host . 'vod/search_key', $mobile . 'rss/baidu_key', $mobile . 'rss/google_key',
     $host . 'vod/type_page=1&id=5', $mobile . 'kw/index_20261226_scores_kw/test.html'];
 $keep = [$data . 'collect_break_vod', $data . 'collect_break_art', $data . 'type_list',
     $host . 'vod/detail_page=1&sid=12&id=123', $host . 'vod/play_page=1&nid=12&id=2',

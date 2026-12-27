@@ -19,14 +19,48 @@ class All extends Controller
         $this->_ac = request()->action();
     }
 
-    private function pageCacheKey($tpl)
+    private function pageCacheKey($tpl, $variant = '')
     {
-        // mac_param_url 没有 slug。长尾页只使用控制器校验过的路径，忽略查询串。
-        $key = $tpl === 'kw/index' ? request()->pathinfo() : http_build_query(mac_param_url());
+        // 只用控制器校验过的路径和变体。旧长尾详情仍使用原来的键。
+        $key = in_array($tpl, ['kw/index','kw/hub','tag/index','tag/detail','rss/index','rss/baidu','rss/google'], true)
+            ? request()->pathinfo() : http_build_query(mac_param_url());
         // 只更新播放页，避免命中没有备用线路信息的旧缓存。
         $tpl .= $tpl === 'vod/play' ? '_20261227_scores' : '_20261226_scores';
         return $_SERVER['HTTP_HOST'] . '_' . MAC_MOB . '_' . $GLOBALS['config']['app']['cache_flag']
-            . '_' . $tpl . '_' . $key;
+            . '_' . $tpl . '_' . $key . $variant;
+    }
+
+    // 两个广场、片单和 XML 须先复核可见性。缓存命中仍由控制器发送排序页的 noindex 等响应头。
+    protected function landingPage(string $tpl, array $data, array $route, $version = 0): string
+    {
+        $app = $GLOBALS['config']['app'];
+        $cache = ENTRANCE === 'index' && $app['cache_page'] == 1 && !empty($app['cache_time_page']);
+        if ($cache) {
+            // 有效影片、内链或广场分区变化，即使尚未切版也不能读到旧内容。
+            $variant = '_p1_v' . $version . '_' . ($route['page'] ?? 1) . '_' . ($route['sort'] ?? 'hot')
+                . '_' . hash('sha256', serialize($data));
+            $key = $this->pageCacheKey($tpl, $variant);
+            $html = Cache::get($key);
+            if (is_string($html) && $html !== '') {
+                return $html;
+            }
+        }
+        $this->assign($data);
+        $html = $this->fetch($tpl);
+        if (!empty($app['compress'])) {
+            $html = mac_compress_html($html);
+        }
+        if ($cache) {
+            Cache::set($key, $html, $app['cache_time_page']);
+        }
+        return $html;
+    }
+
+    protected function landingUnavailable(\Throwable $error)
+    {
+        // 不把数据库错误、查询参数和站点配置写入响应。
+        error_log('Video landing unavailable: ' . get_class($error) . ' at ' . basename($error->getFile()) . ':' . $error->getLine());
+        return \think\Response::create('服务暂时不可用', 'html', 503, ['Cache-Control'=>'no-store', 'Retry-After'=>'120']);
     }
 
     protected function load_page_cache($tpl,$type='html')

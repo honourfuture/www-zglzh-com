@@ -7,6 +7,7 @@ require_once __DIR__ . '/Store.php';
 require_once __DIR__ . '/Rankings.php';
 require_once __DIR__ . '/MovieSuggest.php';
 require_once __DIR__ . '/CurrentMovies.php';
+require_once __DIR__ . '/CurrentVideos.php';
 require_once __DIR__ . '/LongtailPool.php';
 require_once __DIR__ . '/LongtailRefresh.php';
 
@@ -53,17 +54,42 @@ final class LongtailCommand
             $options = self::options(array_slice($argv, 1));
             $rollback = $options['rollback'] ?? null;
             $force = isset($options['refresh-only']);
+            $profile = strtoupper(trim((string)getenv('LONGTAIL_PROFILE')));
+            $weekly = (string)getenv('LONGTAIL_WEEKLY_LIMIT');
+            if (!$rollback && !$force) {
+                if (!in_array($profile, ['', 'P1'], true)) {
+                    throw new RuntimeException('LONGTAIL_PROFILE 仅支持留空或 P1');
+                }
+                if ($profile && (isset($options['top']) || isset($options['per-movie']))) {
+                    throw new RuntimeException('P1 固定使用四类配额，不能组合 --top 或 --per-movie');
+                }
+                if ($profile && $weekly !== '' && (!ctype_digit($weekly) || (int)$weekly > 144)) {
+                    throw new RuntimeException('LONGTAIL_WEEKLY_LIMIT 必须为 0–144');
+                }
+            }
             $config = require dirname(__DIR__, 2) . '/application/database.php';
-            $s = new Store($config, isset($options['dry-run']), $summary['batch_id'], true);
+            $publish = !$rollback && !$force;
+            $s = new Store($config, isset($options['dry-run']), $summary['batch_id'], true, $publish ? 'metadata' : 'existing');
             $summary['dry_run'] = $s->dry;
             echo Store::json(['batch_id'=>$s->batch, 'dry_run'=>$s->dry, 'database'=>$config['database'],
                 'state_dir'=>$s->directory, 'rollback'=>$rollback]) . PHP_EOL;
             if (!$force) {
-                $table = new LongtailPool($s);
+                $table = new LongtailPool($s, $publish);
                 $pool = [];
                 if (!$rollback) {
-                    $movies = new CurrentMovies($s, new MovieSuggest($transport), $now);
-                    $pool = $movies->pool((int)($options['top'] ?? 96), (int)($options['per-movie'] ?? 8));
+                    $previous = $table->previous();
+                    if ($profile === 'P1') {
+                        $movies = new CurrentVideos($s, $now);
+                        $budget = $weekly === '' ? array_sum(CurrentVideos::QUOTAS)
+                            : max(0, (int)$weekly - $table->additionsThisWeek());
+                        $pool = $movies->pool($table, $previous, $budget);
+                        $summary += ['profile'=>'P1', 'counts'=>$movies->counts, 'budget'=>$budget];
+                    } else {
+                        $movies = new CurrentMovies($s, new MovieSuggest($transport), $now);
+                        $table->guardMovies($movies->typeIds());
+                        $pool = $movies->pool((int)($options['top'] ?? 96), (int)($options['per-movie'] ?? 8),
+                            $previous, $table->inactiveManualKeys());
+                    }
                     $movies->checkMovies();
                     $summary['selected'] = count(array_unique(array_column($pool, 'vod_id')));
                 }
@@ -100,7 +126,9 @@ final class LongtailCommand
             echo "php scripts/sync-movie-longtail.php [--top=96] [--per-movie=8] [--dry-run]\n"
                 . "php scripts/sync-movie-longtail.php --rollback=BATCH_ID [--dry-run]\n"
                 . "php scripts/sync-movie-longtail.php --refresh-only\n"
-                . "全站上限 6–100 个词，每片 6–12 个。实写会下线本轮未入选的旧词。\n";
+                . "默认电影模式全站 6–100 个词，每片 6–12 个，保护人工词。启用非电影词后禁止旧模式覆盖。\n"
+                . "LONGTAIL_PROFILE=P1 启用电影/电视剧/综艺/动漫 96/18/12/18 四类上限，不能与旧配额混用。\n"
+                . "LONGTAIL_WEEKLY_LIMIT=24 可限制近七天新增总量，未设置仅按阶段上限控制。\n";
             return 0;
         }
         umask(0077);

@@ -61,7 +61,7 @@ final class Store
         }
         $this->db->query("SELECT vod_id FROM $this->vod LIMIT 0");
         // 热榜预览直接输出待审行，不创建任何目录。校对预览仍需在站外保存续跑断点。
-        if (!$dry || !$inlinePreview) {
+        if ((!$dry || !$inlinePreview) && $purpose !== 'existing') {
             $home = getenv('HOME') ?: getenv('USERPROFILE');
             $base = getenv('VOD_STATE_DIR') ?: ($home ? $home . '/.zglzh' : '');
             if (!$base || (!is_dir($base) && !mkdir($base, 0700, true))) {
@@ -77,7 +77,7 @@ final class Store
         if ($purpose === 'collect') {
             return; // 采集复用站外目录与互斥锁，入库仍由 MacCMS 负责。
         }
-        if (!$dry) {
+        if (!$dry && $purpose !== 'existing') {
             $this->db->exec("CREATE TABLE IF NOT EXISTS $this->audit (
                 entry_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, batch_id VARCHAR(48) NOT NULL,
                 vod_id INT UNSIGNED NOT NULL, target VARCHAR(16) NOT NULL,
@@ -89,7 +89,7 @@ final class Store
         if ($purpose === 'domains') {
             return;
         }
-        if (!$dry) {
+        if (!$dry && !in_array($purpose, ['tags', 'existing'], true)) {
             $this->db->exec("CREATE TABLE IF NOT EXISTS $this->signal (
                 signal_vod_id INT UNSIGNED PRIMARY KEY, tmdb_score DECIMAL(3,1) NOT NULL DEFAULT 0,
                 rank_week INT UNSIGNED NOT NULL DEFAULT 0, rank_popular INT UNSIGNED NOT NULL DEFAULT 0,
@@ -104,6 +104,34 @@ final class Store
     public static function json($value): string
     {
         return json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    // 两个发布器共享刷新逻辑，确认范围仅限本 target 在刷新开始前已提交的待办。
+    public function refreshPending(string $target, bool $force, callable $refresh): array
+    {
+        if ($this->dry) {
+            return [];
+        }
+        if ($force) {
+            $probe = $this->db->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');
+            $probe->execute([$this->audit]);
+            if (!$probe->fetchColumn()) {
+                return $refresh();
+            }
+        }
+        $where = "target=? AND vod_id=0 AND state IN ('pending','undo_pending')";
+        $query = $this->db->prepare("SELECT MAX(entry_id) FROM $this->audit WHERE $where");
+        $query->execute([$target]);
+        $last = $query->fetchColumn();
+        if (!$last && !$force) {
+            return [];
+        }
+        $result = $refresh();
+        if ($last) {
+            $this->db->prepare("UPDATE $this->audit SET state=IF(state='pending','applied','undone')
+                WHERE $where AND entry_id<=?")->execute([$target, $last]);
+        }
+        return $result;
     }
 
     public function review(array $info): void
@@ -227,7 +255,7 @@ final class Store
     public function rollback(string $batch, ?callable $onChange = null): void
     {
         // 防止从域名工具回滚评分等其他批次，或绕开域名工具的缓存刷新。
-        $scope = $this->purpose === 'domains' ? "target='domains'" : "target<>'domains'";
+        $scope = $this->purpose === 'domains' ? "target='domains'" : "target NOT IN ('domains','tag_page','longtail')";
         $last = PHP_INT_MAX;
         $found = false;
         do {

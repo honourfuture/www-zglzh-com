@@ -15,3 +15,5 @@ Disallow: /vodsearch/
 Disallow: /api.php/
 
 Sitemap: https://www.zglzh.com/rss/index.xml
+Sitemap: https://www.zglzh.com/rss/baidu.xml
+Sitemap: https://www.zglzh.com/rss/google.xml

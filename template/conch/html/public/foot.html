@@ -40,6 +40,9 @@
                     </ul>
                 </div>
                 <div class="row">
+                    {if model('SeoLinks')->menu('kw')}
+                    <div class="hl-col-xs-12"><a class="hl-text-hover" href="{$maccms.path|htmlspecialchars}kw/">热搜广场</a></div>
+                    {/if}
                     {if$maccms.mid==6}
                     <div class="hl-col-xs-12 hl-user-footer">
                         <div class="hl-foot-copy hl-text-muted">

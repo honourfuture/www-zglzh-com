@@ -112,7 +112,17 @@ $movieTerms = model('VodLongtail')->detail($obj, $maccms['site_name']);
                         {include file="module/content"}{/if}
                         {include file="module/related"}
                         {php}$movieLinks = $movieTerms['links'] ?? [];{/php}
-                        {include file="module/movie-longtail"}
+                        {if model('SeoLinks')->enabled()}
+                            {php}
+                            $seoBlocks = model('SeoLinks')->blocks('detail', [
+                                'vod_id'=>$obj['vod_id'], 'type_id'=>$obj['type_id'], 'own'=>$movieLinks,
+                            ]);
+                            {/php}
+                            {include file="module/seo-links"}
+                            {php}unset($seoBlocks);{/php}
+                        {else/}
+                            {include file="module/movie-longtail"}
+                        {/if}
                         {include file="module/comment"}
                     </div>
                 </div>

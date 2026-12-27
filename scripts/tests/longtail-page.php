@@ -21,6 +21,7 @@ function checkKwPage($ok, $message)
 }
 
 define('APP_PATH', dirname(__DIR__, 2) . '/application/');
+putenv('SEO_VIDEO_LANDING=1');
 define('ENTRANCE', 'index');
 define('IN_FILE', '/index.php');
 $db = require APP_PATH . 'database.php';
@@ -48,6 +49,7 @@ $_SERVER += ['HTTP_USER_AGENT'=>'test', 'HTTP_HOST'=>'www.zglzh.com', 'SERVER_PO
 $base = ROOT_PATH . 'template/conch/html/';
 // 主体保留实际模板。隔离公共导航的其他数据表和 public/meta 的主题安装逻辑。
 $html = file_get_contents($base . 'kw/index.html');
+$html = str_replace('{include file="module/seo-links"}', file_get_contents($base . 'module/seo-links.html'), $html);
 $html = str_replace('{include file="public/include"}', file($base . 'public/include.html')[0], $html);
 file_put_contents(RUNTIME_PATH . 'kw/index.html', preg_replace('~\{include file="public/(meta|head|foot)"\}~', '', $html));
 Config::set(require APP_PATH . 'config.php');
@@ -80,7 +82,7 @@ $types = [
     2=>['type_id'=>2,'type_mid'=>1,'type_pid'=>1,'type_en'=>'comedy','type_name'=>'喜剧片'],
 ];
 Cache::set('test_type_list', $types);
-Cache::set('test_group_list', [1=>['group_name'=>'游客', 'group_type'=>',1,2,', 'group_popedom'=>[2=>[2=>1]]]]);
+Cache::set('test_group_list', [1=>['group_name'=>'游客', 'group_type'=>',1,2,', 'group_popedom'=>[2=>[2=>1,3=>1]]]]);
 $visit = static function ($url) {
     Request::create('https://www.zglzh.com' . $url)->module('index')->controller('Kw')->action('index');
     return (new Kw())->index();
@@ -126,7 +128,8 @@ foreach (['expired','unsupported'] as $key) {
 }
 foreach (['index','baidu','google'] as $name) {
     $xml = $feed($name);
-    checkKwPage(substr_count($xml, 'https://www.zglzh.com/kw/') === ($name === 'index' ? 6 : 3)
+    checkKwPage(substr_count($xml, 'https://www.zglzh.com/kw/') === ($name === 'index' ? 6 : 4)
+        && substr_count($xml, 'https://www.zglzh.com/kw/</loc>') === ($name === 'index' ? 0 : 1)
         && strpos($xml, 'https://www.zglzh.com' . $path) !== false && strpos($xml, sha1('expired')) === false
         && strpos($xml, sha1('deleted')) === false && strpos($xml, 'vodsearch') === false, "站点地图收录错误 $name");
 }
@@ -134,6 +137,9 @@ foreach (['watch','info','combo'] as $key) {
     $url = '/kw/' . sha1($key) . '.html';
     $response = $visit($url . '?slug=' . sha1('other') . '&utm_source=test');
     $body = $response->getContent();
+    checkKwPage(preg_match('~<script type="application/ld\+json">(.+?)</script>~s', $body, $match)
+        && json_decode($match[1], true, 32, JSON_THROW_ON_ERROR)['@graph'][0]['url'] === mac_canonical_url($url),
+        '电影词 JSON-LD 与规范地址不一致');
     checkKwPage($response->getCode() === 200 && strpos($body, 'href="https://www.zglzh.com' . $url . '"') !== false
         && strpos($body, 'utm_source') === false && strpos($body, 'example.test') === false
         && strpos($body, '/vodtype/movie.html') !== false && strpos($body, '豆瓣评分') !== false, '独立页内容或 canonical 错误');

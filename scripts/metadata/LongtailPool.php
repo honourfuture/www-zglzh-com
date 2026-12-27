@@ -3,19 +3,21 @@ namespace Zglzh\Metadata;
 
 use RuntimeException;
 
-/** 每轮最多 100 个启用词。按整池保存前后快照，包含可能复用的过期行。 */
+/** 四类共用一个前后快照和批号。快照同时包含可能复用的过期行。 */
 final class LongtailPool
 {
     private $s;
     private $table;
     private $exists;
+    private $previous;
+    private $auditExists;
     private const FIELDS = 'id,vod_id,keyword,slug,intent,source,score,status,batch_id,created_at,updated_at';
 
-    public function __construct(Store $s)
+    public function __construct(Store $s, bool $publish = true)
     {
         $this->s = $s;
         $this->table = $s->vod . '_longtail';
-        if (!$s->dry) {
+        if ($publish && !$s->dry) {
             $ddl = file_get_contents(dirname(__DIR__, 2) . '/docs/sql/2026-12-26-movie-longtail.sql');
             $s->db->exec(str_replace('mac_vod_longtail', $this->table, $ddl));
         }
@@ -24,8 +26,58 @@ final class LongtailPool
         $probe->execute([$this->table, $s->audit]);
         $engines = $probe->fetchAll(\PDO::FETCH_KEY_PAIR);
         $this->exists = isset($engines[$this->table]);
+        $this->auditExists = isset($engines[$s->audit]);
         if (!$s->dry && (($engines[$this->table] ?? '') !== 'InnoDB' || ($engines[$s->audit] ?? '') !== 'InnoDB')) {
             throw new RuntimeException('长尾词与审计表必须使用 InnoDB');
+        }
+    }
+
+    public function previous(): array
+    {
+        return $this->previous = $this->snapshot([]);
+    }
+
+    public function inactiveManualKeys(): array
+    {
+        if (!$this->exists) {
+            return [];
+        }
+        $words = $this->s->db->query("SELECT keyword FROM $this->table WHERE source='manual' AND status<>1")
+            ->fetchAll(\PDO::FETCH_COLUMN);
+        return array_fill_keys(array_map([MovieKeywords::class, 'key'], $words), true);
+    }
+
+    // 按进入启用池的变化计数。仅改权重不消耗名额，重新激活仍计数。
+    public function additionsThisWeek(): int
+    {
+        if (!$this->auditExists) {
+            return 0;
+        }
+        $s = $this->s;
+        $batches = $s->db->query("SELECT before_json,after_json FROM $s->audit
+            WHERE target='longtail' AND vod_id=0 AND state IN ('pending','applied')
+            AND created_at >= NOW() - INTERVAL 7 DAY");
+        $count = 0;
+        while ($batch = $batches->fetch()) {
+            $before = json_decode($batch['before_json'], true, 512, JSON_THROW_ON_ERROR);
+            foreach (json_decode($batch['after_json'], true, 512, JSON_THROW_ON_ERROR) as $slug=>$term) {
+                if ($term['status'] && empty($before[$slug]['status'])) {
+                    ++$count;
+                }
+            }
+        }
+        return $count;
+    }
+
+    public function guardMovies(array $types): void
+    {
+        if (!$this->exists) {
+            return;
+        }
+        $ids = implode(',', array_map('intval', $types));
+        if ($this->s->db->query("SELECT 1 FROM $this->table t LEFT JOIN {$this->s->vod} v ON t.vod_id=v.vod_id
+            WHERE t.status=1 AND (v.vod_id IS NULL OR v.type_id NOT IN ($ids)) LIMIT 1")->fetchColumn()) {
+            throw new RuntimeException('启用池含非电影或无法确认分类的词，请使用 LONGTAIL_PROFILE=P1');
         }
     }
 
@@ -35,7 +87,7 @@ final class LongtailPool
             return [];
         }
         $where = $slugs ? ' OR slug IN (' . implode(',', array_fill(0, count($slugs), '?')) . ')' : '';
-        $lock = $this->s->dry ? '' : ' FOR UPDATE';
+        $lock = $this->s->db->inTransaction() ? ' FOR UPDATE' : '';
         $read = $this->s->db->prepare('SELECT ' . self::FIELDS . " FROM $this->table WHERE status=1$where ORDER BY slug$lock");
         $read->execute($slugs);
         return array_column($read->fetchAll(), null, 'slug');
@@ -75,6 +127,11 @@ final class LongtailPool
     {
         $s = $this->s;
         $before = $this->snapshot(array_keys($pool));
+        if ($this->previous !== null && array_filter($before, static function ($row) {
+            return $row['status'];
+        }) !== $this->previous) {
+            throw new RuntimeException('选词期间启用池已变化，请重新预览');
+        }
         $after = $before;
         $date = date('Y-m-d H:i:s', $now);
         foreach ($before as $slug=>$old) {
@@ -85,7 +142,10 @@ final class LongtailPool
         foreach ($pool as $slug=>$row) {
             $old = $before[$slug] ?? [];
             if ($old && $old['source'] === 'manual') {
-                $row['source'] = 'manual';
+                if (!$old['status'] || array_diff_assoc($row, $old)) {
+                    throw new RuntimeException('人工词被覆盖或自动重新启用，已停止发布');
+                }
+                continue;
             }
             if (array_diff_assoc($row, $old)) {
                 $after[$slug] = $row + ['batch_id'=>$s->batch, 'updated_at'=>$date, 'created_at'=>$old['created_at'] ?? $date] + $old;
@@ -104,7 +164,7 @@ final class LongtailPool
     {
         $s = $this->s;
         $read = $s->db->prepare("SELECT entry_id,before_json,after_json,state FROM $s->audit
-            WHERE target='longtail' AND batch_id=?" . ($s->dry ? '' : ' FOR UPDATE'));
+            WHERE target='longtail' AND vod_id=0 AND batch_id=?" . ($s->dry ? '' : ' FOR UPDATE'));
         $read->execute([$batch]);
         $entry = $read->fetch();
         if (!$entry) {
@@ -112,6 +172,13 @@ final class LongtailPool
         }
         if (in_array($entry['state'], ['undo_pending', 'undone'], true)) {
             return ['already_undone'=>true];
+        }
+        $latest = $s->db->query("SELECT batch_id FROM $s->audit WHERE vod_id=0 AND target='longtail'
+            AND state IN ('pending','applied') ORDER BY entry_id DESC LIMIT 1")->fetchColumn();
+        if ($latest !== $batch || !in_array($entry['state'], ['pending','applied'], true)) {
+            ++$s->conflicts;
+            $s->review(['reason'=>'rollback_order', 'original_batch'=>$batch]);
+            return [];
         }
         $before = json_decode($entry['before_json'], true, 512, JSON_THROW_ON_ERROR);
         $after = json_decode($entry['after_json'], true, 512, JSON_THROW_ON_ERROR);
@@ -151,12 +218,6 @@ final class LongtailPool
     // DML 和待刷新标记原子提交。外部刷新失败或进程退出后，下轮零变动也会重试。
     public static function refresh(Store $s, bool $force, callable $refresh): array
     {
-        $pending = "vod_id=0 AND target='longtail' AND state IN ('pending','undo_pending')";
-        if ($s->dry || (!$force && !$s->db->query("SELECT 1 FROM $s->audit WHERE $pending LIMIT 1")->fetchColumn())) {
-            return [];
-        }
-        $result = $refresh();
-        $s->db->exec("UPDATE $s->audit SET state=IF(state='pending','applied','undone') WHERE $pending");
-        return $result;
+        return $s->refreshPending('longtail', $force, $refresh);
     }
 }

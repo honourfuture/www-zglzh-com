@@ -130,8 +130,24 @@ final class TagCandidates
         }
     }
 
-    private static function roots(Store $s): array
+    public static function roots(Store $s): array
     {
+        // CLI 只用静态筛选函数。直接引入类定义，避免启动 HTTP 配置、异常日志或站点缓存。
+        $root = dirname(__DIR__, 2);
+        if (!class_exists(\think\Model::class, false)) {
+            // ThinkPHP 5 的 ArrayAccess / JsonSerializable 在 PHP 8.1+ 加载类时触发返回类型弃用通知。
+            set_error_handler(static function () { return true; }, E_DEPRECATED);
+            try {
+                require_once "$root/thinkphp/library/think/Model.php";
+            } finally {
+                restore_error_handler();
+            }
+        }
+        require_once "$root/application/common/model/Base.php";
+        require_once "$root/application/common/model/Vod.php";
+        require_once "$root/application/common/model/VodLongtail.php";
+        require_once "$root/application/common/util/MoviePlayback.php";
+        require_once "$root/application/common/util/VideoTagRules.php";
         $types = $s->db->query("SELECT type_id,type_mid,type_pid,type_name,type_status FROM $s->type WHERE type_mid=1")->fetchAll();
         $types = array_column($types, null, 'type_id');
         foreach ([1=>'电影', 2=>'电视剧', 3=>'综艺', 4=>'动漫'] as $id=>$name) {
@@ -159,29 +175,44 @@ final class TagCandidates
         return $roots;
     }
 
-    public static function scan(Store $s, array $tags, int $now): array
+    // 只有发布器申请保留去重代表及排序证据。复核限制到本次入选的主键，重新读取分类、权限与播放器。
+    public static function scan(Store $s, array $tags, int $now, ?array &$records = null, ?array $only = null): array
     {
         $roots = self::roots($s);
         $players = require dirname(__DIR__, 2) . '/application/extra/vodplayer.php';
         $matches = $byRoot = $raw = [];
         foreach ($tags as $slug=>$tag) {
             $matches[$slug] = [];
+            if ($records !== null) {
+                $records[$slug] = [];
+            }
             $raw[$slug] = 0;
             foreach ($tag['match_rules']['roots'] ?? [$tag['category_id']] as $root) {
                 $byRoot[$root][$slug] = $tag['match_rules'];
             }
         }
-        $signals = $s->hasSignals ? 'COALESCE(s.tmdb_score,0)' : '0';
+        $signals = $s->hasSignals ? 'COALESCE(s.tmdb_score,0) AS tmdb_score,s.rank_week,s.rank_popular'
+            : '0 AS tmdb_score,0 AS rank_week,0 AS rank_popular';
         $join = $s->hasSignals ? "LEFT JOIN $s->signal s ON s.signal_vod_id=v.vod_id" : '';
         $cursor = $scanned = $checked = 0;
+        $offset = 0;
         do {
+            $where = "v.vod_id>$cursor";
+            if ($only !== null) {
+                $chunk = array_slice($only, $offset, 500);
+                if (!$chunk) {
+                    break;
+                }
+                $offset += 500;
+                $where = 'v.vod_id IN (' . implode(',', array_map('intval', $chunk)) . ')';
+            }
             $batch = $s->db->query("SELECT v.vod_id,v.type_id,v.vod_name,v.vod_year,v.vod_area,v.vod_class,
-                v.vod_actor,v.vod_director,v.vod_douban_id,v.vod_douban_score,$signals AS tmdb_score,v.vod_pubdate,v.vod_status,
+                v.vod_actor,v.vod_director,v.vod_douban_id,v.vod_douban_score,$signals,v.vod_pubdate,v.vod_status,
                 v.vod_lock,v.vod_copyright,v.vod_pwd,v.vod_pwd_play,v.vod_jumpurl,v.vod_points,v.vod_points_play,
                 v.vod_remarks,v.vod_state,v.vod_isend,v.vod_total,v.vod_time,v.vod_time_hits,
                 v.vod_hits,v.vod_hits_week,v.vod_hits_month
-                FROM $s->vod v $join WHERE v.vod_id>$cursor AND v.vod_status=1 ORDER BY v.vod_id LIMIT 500")->fetchAll();
-            $ids = $works = [];
+                FROM $s->vod v $join WHERE $where AND v.vod_status=1 ORDER BY v.vod_id LIMIT 500")->fetchAll();
+            $ids = $works = $evidence = [];
             foreach (Vod::withPublicScores($batch) as $v) {
                 $cursor = (int)$v['vod_id'];
                 ++$scanned;
@@ -196,14 +227,14 @@ final class TagCandidates
                     }
                 }
                 if (isset($ids[$cursor])) {
-                    $title = MovieKeywords::title($v['vod_name']);
-                    $season = Matcher::season($v['vod_name']);
-                    if ($title === '' || $season < 0) {
+                    $works[$cursor] = self::workKey($v, $root);
+                    if ($works[$cursor] === '') {
                         unset($ids[$cursor]);
                         continue;
                     }
-                    $works[$cursor] = (int)$v['vod_douban_id'] > 0 ? 'd:' . (int)$v['vod_douban_id']
-                        : implode(':', ['t', $root, MovieKeywords::key($title), $v['vod_year'], $season]);
+                    if ($records !== null) {
+                        $evidence[$cursor] = self::evidence($v, $root, $now);
+                    }
                 }
             }
             foreach (array_chunk(array_keys($ids), 64) as $chunk) {
@@ -216,11 +247,14 @@ final class TagCandidates
                             ++$raw[$slug];
                             $work = $works[$v['vod_id']];
                             $matches[$slug][$work] = $matches[$slug][$work] ?? $root;
+                            if ($records !== null && !isset($records[$slug][$work])) {
+                                $records[$slug][$work] = $evidence[$v['vod_id']] + ['source'=>hash('sha256', Store::json($v))];
+                            }
                         }
                     }
                 }
             }
-        } while (count($batch) === 500);
+        } while ($only !== null || count($batch) === 500);
         $decisions = self::compare($tags, $matches);
         foreach ($raw as $slug=>$num) {
             $decisions[$slug]['rows'] = $num;
@@ -229,14 +263,44 @@ final class TagCandidates
             'signals'=>$s->hasSignals, 'tags'=>$decisions];
     }
 
-    // 只比较当前输入，生产写入时需同时纳入已启用标签。先保留高优先级，再处理低优先级。
-    public static function compare(array $tags, array $matches): array
+    public static function workKey(array $v, int $root): string
     {
-        $order = array_keys($tags);
+        $title = MovieKeywords::title($v['vod_name']);
+        $season = Matcher::season($v['vod_name']);
+        if ($title === '' || $season < 0) {
+            return '';
+        }
+        return (int)$v['vod_douban_id'] > 0 ? 'd:' . (int)$v['vod_douban_id']
+            : implode(':', ['t', $root, MovieKeywords::key($title), $v['vod_year'], $season]);
+    }
+
+    private static function evidence(array $v, int $root, int $now): array
+    {
+        // 榜单是分值。仅无榜单时使用本周、本月可靠点击，二者都没有才用最近更新。
+        $heat = 6 * (int)$v['rank_week'] + 4 * (int)$v['rank_popular'];
+        $updated = (int)$v['vod_time'] <= $now ? (int)$v['vod_time'] : 0;
+        $hits = 0;
+        if (!$heat) {
+            foreach ([7=>6,30=>4] as $days=>$weight) {
+                if (VideoTagRules::matches(['hot_days'=>$days], $v, [], $now)) {
+                    $hits += $weight * (int)$v[$days === 7 ? 'vod_hits_week' : 'vod_hits_month'];
+                }
+            }
+        }
+        return ['vod_id'=>(int)$v['vod_id'], 'root_id'=>$root, 'type_id'=>(int)$v['type_id'],
+            'hot'=>[$heat, $hits, $heat || $hits ? 0 : $updated], 'score'=>(float)$v['display_score'], 'new'=>$updated,
+            'guard'=>hash('sha256', Store::json(array_diff_key($v, array_flip(['vod_hits','vod_time_hits','vod_hits_week','vod_hits_month']))))];
+    }
+
+    // 已经开放的页面优先作为比对基线，避免局部导入复制出另一个相同的片单。
+    public static function compare(array $tags, array $matches, array $existing = []): array
+    {
+        $order = array_keys(array_diff_key($tags, $existing));
         usort($order, static function ($a, $b) use ($tags) {
             return $tags[$b]['priority'] <=> $tags[$a]['priority'] ?: strcmp($a, $b);
         });
-        $keepers = $result = [];
+        $keepers = array_keys($existing);
+        $result = [];
         foreach ($order as $slug) {
             $tag = $tags[$slug];
             $set = $matches[$slug];

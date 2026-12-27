@@ -54,6 +54,11 @@ Cache::set('test_type_list', [1 => $type]);
 $vod = $db['prefix'] . 'vod';
 $terms = $db['prefix'] . 'vod_longtail';
 Db::execute("CREATE TEMPORARY TABLE $vod (vod_id INT PRIMARY KEY, type_id INT DEFAULT 1,
+    vod_name VARCHAR(80) DEFAULT '甲片', vod_year VARCHAR(10) DEFAULT '2025', vod_area VARCHAR(30) DEFAULT '中国大陆',
+    vod_class VARCHAR(20) DEFAULT '喜剧', vod_lang VARCHAR(30) DEFAULT '国语', vod_state VARCHAR(20) DEFAULT '',
+    vod_actor VARCHAR(40) DEFAULT '演员甲', vod_director VARCHAR(40) DEFAULT '导演乙', vod_pubdate VARCHAR(30) DEFAULT '',
+    vod_content VARCHAR(200) DEFAULT '测试剧情', vod_blurb VARCHAR(100) DEFAULT '', vod_isend INT DEFAULT 0,
+    vod_total INT DEFAULT 0, vod_serial VARCHAR(16) DEFAULT '',
     vod_en VARCHAR(30) DEFAULT 'example', vod_time INT DEFAULT 1, vod_status INT DEFAULT 1,
     vod_lock INT DEFAULT 0, vod_copyright INT DEFAULT 0, vod_play_from VARCHAR(30) DEFAULT 'web',
     vod_pwd VARCHAR(10) DEFAULT '', vod_pwd_play VARCHAR(10) DEFAULT '', vod_jumpurl VARCHAR(10) DEFAULT '',
@@ -65,6 +70,8 @@ Db::execute("UPDATE $vod SET vod_lock=1 WHERE vod_id=9");
 Db::execute("UPDATE $vod SET vod_copyright=1 WHERE vod_id=10");
 Db::execute("UPDATE $vod SET vod_play_url='' WHERE vod_id=11");
 
+// 此脚本专门回归关闭 P1 后的旧模块。开启时由 seo-links.php 验证。
+putenv('SEO_VIDEO_LANDING=0');
 $base = ROOT_PATH . 'template/conch/html/';
 $template = new think\Template(['view_path' => $base, 'taglib_pre_load' => 'app\common\taglib\Maccms']);
 // 保留首页及详情的长尾逻辑、真实 SEO 与模块 include，隔离其他卡片、广告和写入站点配置的头部。
@@ -80,7 +87,8 @@ foreach ([$home, $detail] as $compiled) {
         }
     }
     checkMovieView(substr_count($compiled, "model('VodLongtail')") === 1
-        && substr_count($compiled, 'hl-movie-searches') === 1, '长尾词模型或模块重复加载');
+        && substr_count($compiled, 'hl-movie-searches') === 2
+        && substr_count($compiled, "model('SeoLinks')->enabled()") === 1, '新旧模块必须各一次且按开关二选一');
 }
 $detail = preg_replace('~<body.*?\{php\}\$movieLinks~s', '{php}$movieLinks', $detail);
 $detail = substr($detail, 0, strpos($detail, '{include file="module/comment"}'));

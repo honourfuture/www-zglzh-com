@@ -7,10 +7,6 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
-define('APP_PATH', dirname(__DIR__) . '/application/');
-require dirname(__DIR__) . '/thinkphp/base.php';
-restore_exception_handler();
-think\Loader::addNamespace('app', APP_PATH);
 require __DIR__ . '/metadata/Store.php';
 require __DIR__ . '/metadata/TagCandidates.php';
 date_default_timezone_set('Asia/Shanghai');
@@ -29,7 +25,7 @@ try {
         echo Store::json(['validated'=>count($tags)]), PHP_EOL;
         exit(0);
     }
-    $config = require APP_PATH . 'database.php';
+    $config = require dirname(__DIR__) . '/application/database.php';
     $store = new Store($config, true, 'preview-tags', true, 'tags');
     $result = TagCandidates::scan($store, $tags, time());
     echo Store::json($result), PHP_EOL;

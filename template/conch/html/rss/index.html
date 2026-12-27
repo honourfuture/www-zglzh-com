@@ -1,38 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
 	<channel>
-		<title>{$maccms.site_name}</title>
+		<title>{$maccms.site_name|htmlspecialchars}</title>
 		<language>zh-cn</language>
-		<pubDate>{:date('Y-m-d H:i:s')}</pubDate>
-		<generator>Rss Powered By {$maccms.site_url}</generator>
-		<description>{$maccms.site_description}</description>
-		<link>{$maccms.http_type}{$maccms.site_url}</link>
+		<pubDate>{:date('r')}</pubDate>
+		<generator>Rss Powered By {$maccms.site_url|htmlspecialchars}</generator>
+		<description>{$maccms.site_description|htmlspecialchars}</description>
+		<link>{:htmlspecialchars(mac_canonical_url(MAC_PATH))}</link>
 		{maccms:vod num="100" order="desc" by="time"}
 		<item>
 			<title>
-				<![CDATA[{$vo.vod_name} {$vo.vod_remarks}]]>
+				{$vo.vod_name|htmlspecialchars} {$vo.vod_remarks|htmlspecialchars}
 			</title>
-			<link>{$maccms.http_type}{$maccms.site_url}{:mac_url_vod_detail($vo)}</link>
-			<guid>{$maccms.http_type}{$maccms.site_url}{:mac_url_vod_detail($vo)}</guid>
+			<link>{:htmlspecialchars(mac_canonical_url(mac_url_vod_detail($vo)))}</link>
+			<guid>{:htmlspecialchars(mac_canonical_url(mac_url_vod_detail($vo)))}</guid>
 			<description>
-				<![CDATA[{$vo.vod_content|mac_filter_html}]]>
+				{$vo.vod_content|mac_filter_html|htmlspecialchars}
 			</description>
-			<pubDate>{$vo.vod_time|date='Y-m-d H:i:s',###}</pubDate>
+			<pubDate>{$vo.vod_time|date='r',###}</pubDate>
 		</item>
 		{/maccms:vod} {maccms:art num="100" order="desc" by="time"}
 		<item>
 			<title>
-				<![CDATA[{$vo.art_name} {$vo.art_remarks}]]>
+				{$vo.art_name|htmlspecialchars} {$vo.art_remarks|htmlspecialchars}
 			</title>
-			<link>{$maccms.http_type}{$maccms.site_url}{:mac_url_art_detail($vo)}</link>
-			<guid>{$maccms.http_type}{$maccms.site_url}{:mac_url_art_detail($vo)}</guid>
+			<link>{:htmlspecialchars(mac_canonical_url(mac_url_art_detail($vo)))}</link>
+			<guid>{:htmlspecialchars(mac_canonical_url(mac_url_art_detail($vo)))}</guid>
 			<description>
-				<![CDATA[{$vo.art_content|mac_filter_html}]]>
+				{$vo.art_content|mac_filter_html|htmlspecialchars}
 			</description>
-			<pubDate>{$vo.art_time|date='Y-m-d H:i:s',###}</pubDate>
+			<pubDate>{$vo.art_time|date='r',###}</pubDate>
 		</item>
 		{/maccms:art}
-		{php}$kwItems = model('VodLongtail')->sitemap();{/php}
+		{php}$kwItems = $kwItems ?? model('VodLongtail')->sitemap(model('SeoLinks')->enabled());{/php}
 		{foreach name="kwItems" item="kwItem"}
 		<item>
 			<title>{:htmlspecialchars($kwItem['keyword'], ENT_QUOTES | ENT_XML1, 'UTF-8')}</title>
@@ -40,5 +40,7 @@
 			<guid>{$kwItem.url|htmlspecialchars}</guid>
 		</item>
 		{/foreach}
+		{php}$tagFeedMode = 'rss'; $tagItems = $tagItems ?? (model('SeoLinks')->enabled() ? model('VodTagPage')->sitemapItems($tagFeedMode) : []);{/php}
+		{include file="rss/tag"}
 	</channel>
 </rss>

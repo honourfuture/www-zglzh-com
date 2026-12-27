@@ -15,6 +15,9 @@
                         <a href="{$conch['nav']['home']['link']|mac_default=$maccms.path}"{if condition="$maccms.aid eq 1"} class="active"{/if}><i class="iconfont hl-icon-shouye"></i><span>{$conch['nav']['home']['title']|mac_default='首页'}</span></a>
                     </li>
                     {/if}
+                    {if model('SeoLinks')->menu('tag')}
+                    <li class="hl-menus-item"><a href="{$maccms.path|htmlspecialchars}tag/"><span>全部标签</span></a></li>
+                    {/if}
                     {if$conch['nav']['level']['PC']==1}
                     <li class="hl-menus-item">
                         {if$conch['nav']['level']['pic']!=''}

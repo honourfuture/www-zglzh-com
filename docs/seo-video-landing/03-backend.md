@@ -7,17 +7,17 @@
 | 本次已提供 | 用途 |
 |---|---|
 | `docs/seo-video-landing/*.md`、`*.json`、`docs/sql/2026-12-27-video-tags.sql` | 方案、审核契约、20＋50 条原始批次、DDL、验证记录 |
-| [VodLongtail.php](../../application/common/model/VodLongtail.php) | 唯一前台既有模型改动。公开 `canPublish`，从 `publicTypes` 提取原判定 `filterPublicTypes` 供 CLI 传入游客组，原调用行为不变 |
+| [VodLongtail.php](../../application/common/model/VodLongtail.php) | 提供 `canPublish` 和 `filterPublicTypes`，供 CLI 与前台共用权限判定 |
 | [MovieKeywords.php](../../scripts/metadata/MovieKeywords.php) | 公开既有 `blocked` 方法，复用原站点、采集和扩展屏蔽词 |
 | [preview-video-tags.php](../../scripts/preview-video-tags.php)、[TagCandidates.php](../../scripts/metadata/TagCandidates.php) | 仅限 CLI，输入验证、只读片库预检、作品计数、批内相似度 |
 | [VideoTagRules.php](../../application/common/util/VideoTagRules.php) | 分类树、发布约束、分词及规则匹配，可在批处理和访问时调用 |
-| [VideoLanding.php](../../application/common/util/VideoLanding.php) | 路由数组、路径校验、状态决策、分页、视图数据与 JSON-LD，尚未挂到前台 |
-| `template/conch/html/{tag,kw,module,rss}/` | [第 4 章完整模板清单](04-conch.md)，未替换现有展示位 |
+| [VideoLanding.php](../../application/common/util/VideoLanding.php) | 路由数组、路径校验、状态决策、分页、视图数据与 JSON-LD |
+| `template/conch/html/{tag,kw,module,rss}/` | [第 4 章完整模板清单](04-conch.md) |
 | [video-tags.php](../../scripts/tests/video-tags.php)、[video-tag-ddl.php](../../scripts/tests/video-tag-ddl.php) | 纯离线模板与规则回归、本机临时表回归 |
 
-| 正式接线时拟增或修改，以下尚未部署 | 责任边界 |
+| P1 代码接线，未在生产部署 | 责任边界 |
 |---|---|
-| 新增 `scripts/sync-video-tags.php`、`scripts/metadata/TagPool.php`、`scripts/deploy/run-sync-video-tags.sh` | 导入预检结果、审核与版本发布、过期、回滚。沿用站外环境和互斥锁 |
+| 新增 [sync-video-tags.php](../../scripts/sync-video-tags.php)、[TagCommand.php](../../scripts/metadata/TagCommand.php)、[TagPool.php](../../scripts/metadata/TagPool.php)、[run-sync-video-tags.sh](../../scripts/deploy/run-sync-video-tags.sh) | 审核输入、版本发布、下线和回滚，沿用站外环境和互斥锁 |
 | 新增 `application/common/model/VodTagPage.php`、`SeoLinks.php` | 活动版本分页、反查、实时验证、批量区块与 XML 清单 |
 | 新增 `application/index/controller/Tag.php`，修改 `application/index/controller/Kw.php` | 仅前台响应，两个广场和标签页，旧 40 位 slug 原流程保留 |
 | 修改 `application/common/behavior/Init.php`、`application/common/controller/All.php` | 前缀路由与缓存键。不要把规则写到后台会重建的 `application/route.php` |
@@ -69,124 +69,53 @@ ORDER BY priority DESC, tag_id DESC LIMIT 16;
 
 排序列只从 `['hot'=>'hot_rank','score'=>'score_rank','new'=>'new_rank']` 映射，所有值参数绑定。表前缀来自 `Store` 校验后的站点配置。对三种排序、反查和启用标签查询用生产规模的只读副本跑 `EXPLAIN`，关注选用索引、扫描行数与慢查询。三套顺序索引增加写入成本，保留实际回滚窗口所需的版本，按批回收孤立草稿。
 
-## 3.3　批量发布与回滚设计
+## 3.3　P1 标签发布、审计与回滚
 
-**现有可执行边界止于 `TagCandidates::scan()` 的统计输出。** 正式写入端与此扫描共享相同的匹配和去重逻辑，应让扫描器另向站外暂存区输出代表 `vod_id`、根/子类、作品键及排序证据。禁止从统计 JSON 反推映射。不要把下面拟议选项传给现有电影任务。
+[TagCommand](../../scripts/metadata/TagCommand.php) 解析参数与审核文件，[TagPool](../../scripts/metadata/TagPool.php) 管理映射、事务和待刷新标记。生产步骤见[灰度和撤回](05-kw-rollout.md)。以下为操作示例，写命令须在完成目标环境审批、备份和准入核验后执行。
 
-1. 拟定新命令默认 `--dry-run`。`--input` 只读站外受信任 JSON，`--apply` 需指定审核通过的批次摘要，`--rollback` 指定历史批号，`--refresh-only` 仅重试刷新。显式区分局部导入和全量重算。导入 20 条后再导入 50 条，前一批仍保留。未出现在一次输入里的旧标签不得自动过期。
-2. 先取得 `Store` 的库与前缀锁，再检查任务版本、审核摘要、表引擎和基线。对命中的相同作品优先留资料可信、源有效且已有稳定链接的版本，最后按 ID 打破平局。排除审核拒绝的映射，再重算去重数、交集和三个排名。基于实际作品键执行去重，所有候选与已启用集合一起比较。原有页面改稿若未获批准，不得覆盖线上文案；若旧页本身失去可见资格，立即停止展示。
-3. 新标签先以 `status=0,active_version=0` 预留。低于 6、缺根、意图冲突和内容疑似复写均写 `review_reason`。高重合且同意图的标签自动提出合并，审核时锁定主目标。将等价主词及别名移到胜者，记录落败者状态 2、目标 ID 和来源。禁自环、链跳、跨意图跳转和多个标签同时持有同义词。
-4. 每个版本单调分配 `MAX(version)+1`，持同一同步锁，不能通过 `active_version+1` 重用已回滚版本。先批量写非活动映射，每次 200–500 行。核对三种名次从 1 连续到 N，无重复影片。输入文案、条件、别名、状态、目标、代表 ID 及三种顺序规范化后计算 `content_hash`，相同结果不切换、不新建回滚批次。时间戳不参与摘要。
-5. MacCMS 主表可能是 MyISAM。提交前重新读取被选影片的可见性、权限、来源和匹配字段，变化则中止并重算。按 `tag_id` 固定顺序锁页表及相关别名行，核对旧版本与摘要。在一个 InnoDB 事务内更新页面完整元数据、别名归属、映射指针和审计。主表随时可能再变，因此前台仍需复查。
-6. 提交后将清单生成、缓存失效与静态首页刷新视为可重试任务。`pending → applied`，撤回为 `undo_pending → undone`。中途失败保留旧清单和待办，下一轮零变更也重试。入口必须先按当前状态核验。只有确认成功的批次才能更新对应审计行，不能顺手确认别的任务。
-7. 回滚逐行比对当前快照与被撤回的 `after_json`，含目标与别名所有权。若发生后续变更，拒绝覆盖，按新到旧处理。重验原映射仍可用后恢复原状态和活动版本，再走同一刷新流程。新增页保留 slug 墓碑。建议至少保留 30 天内可回滚版本及当前、上一个活动版本，审计仍引用的版本禁止清理。
+### 预览与发布
 
-下列是 `TagPool` 的事务示意，方法名表示待实现接口。`stage` 和 `recheck` 在持同步锁、未开始行锁事务时执行。所有合并涉及的标签在同一事务完成。
-
-```php
-$plan = $pool->plan($input, $activePages, $approvedDigest);
-if (!$store->dry && $plan->changed()) {
-    $pool->stage($plan);
-    $pool->recheck($plan);
-    $store->db->beginTransaction();
-    try {
-        $before = $pool->lockAndCompare($plan);
-        $pool->switchPagesAndAliases($plan);
-        $pool->audit($store->batch, 'tag_page', $before, $plan, 'pending');
-        $store->db->commit();
-    } catch (\Throwable $e) {
-        if ($store->db->inTransaction()) {
-            $store->db->rollBack();
-        }
-        throw $e;
-    }
-}
-if (!$store->dry) {
-    $pool->retryPendingRefresh();
-}
+```sh
+job=/www/private/zglzh/run-sync-video-tags.sh
+"$job" --dry-run --limit=4
+"$job" --publish --limit=4
+"$job" --dry-run --limit=8
+"$job" --publish --limit=8
 ```
+
+- 运行 PHP 入口或调度脚本均默认只读，第一周默认选[建议清单](README.md)的前四个主题。第二批通过审核后将上限改为 8。两批分开执行，人工控制新增节奏。只有显式传入 `--publish` 才发布。下调上限不会撤回已上线的页，必须走批次回滚。
+- 默认只从两份候选文件中挑选指定主题，`--limit` 取 1 至 8，同时限制全站开放总数。默认输入也可用 `--sha256` 固定预览返回的 `input_sha256`。未达标的主题留空，不自动从 70 条中找替补。
+- 外部编辑稿使用 `--input=/站外绝对路径.json`，文件不超过 2 MiB。先按[第 2 章](02-generation.md)完成重复键、Schema、编辑、承诺与站内竞争检查，再预览。实写必须同时传 `--sha256=预览返回的input_sha256`，核对文件字节。局部输入按文件顺序分配剩余名额，不据此下线其他标签。摘要只固定了输入，实际选片按执行时的片库、权限和可播性确定。
+- `--dry-run` 不建表、不写库、不创建状态目录、不刷新。部署脚本也不写预览日志。实写使用 [Store](../../scripts/metadata/Store.php) 的数据库与前缀互斥锁，站外目录按 [video-tags.env.example](../../scripts/deploy/video-tags.env.example) 配置。发布时按前缀执行独立的建表 SQL，检查三张标签表及审计表均为 InnoDB。回滚和补刷不会建表。
+
+### 准入与事务
+
+1. 直接复用 [TagCandidates::scan](../../scripts/metadata/TagCandidates.php)，按主键扫描，分批检查真实线路。按豆瓣编号或根分类、规范片名、年份与季号的组合键去重，同一作品保留最先通过全部检查的记录。预检统计 JSON 不能充当映射输入。
+2. 用当前输入及未参与本次导入的活动映射计算集合重合度。不到 6 部、缺根或主词归属冲突的新增页留在待审状态。相似候选返回 `merge` 或 `overlap_review` 及关联 slug，须编辑确认意图。P1 不依据相似度自动建立 301。已有重定向保持不变。原在线页若复核不足 6 部或跨类缺根则下线并撤去别名。“国产在更剧集”按[验证记录](validation.md)留待复审。
+3. 全量排序后对文案、规则、状态、原因、代表影片及三套名次计算摘要。结果不变时不生成新版本或审计行。发生变化时，提交前按入选主键再查影片、游客权限和播放器并核对证据摘要。检测到变化即中止。由于影片表可能是 MyISAM，访问时仍需独立复查。
+4. 一个 InnoDB 事务按 `tag_id` 和 `word_key` 锁定当前快照，核对基线后更新页面、主词与别名，按 `MAX(version)+1` 创建不可变映射，每次至多写 250 行。切换指针后读回完整映射，比对影片和三种连续排名，为每个变更的标签插入一条 `target='tag_page', vod_id=0` 的 `pending` 审计行。异常时全部撤销。
+5. 提交后才调用 [LongtailRefresh](../../scripts/metadata/LongtailRefresh.php)。只确认本次读取到的标签待办，不改长尾审计。成功后执行 `pending → applied` 或 `undo_pending → undone`。失败时保留待办，检查输出的 `committed`、`refresh_pending` 和 `batch_id`，下一次零变更发布或 `--refresh-only` 可补刷。
+
+### 撤回
+
+```sh
+"$job" --rollback="$batch" --dry-run
+"$job" --rollback="$batch"
+"$job" --refresh-only
+```
+
+`batch` 取标签审计中真实的原发布批号。先检查预览，再按最新批到最旧批逐批执行。最后一行仅供补刷。比对当前页面、别名、活动版本及映射摘要后，还要检查旧片单是否达到门槛且全部映射可用。新建页撤回后保留 slug 墓碑及历史版本，停止对外展示。重复撤回已处理的批次不会覆盖后续发布。审计仍引用的版本禁止清理。
+
+退出码 0 表示执行完成，1 表示异常，2 表示冲突。遇到越序、快照不符或旧映射失效时保留现场，不刷新，不回滚同批中的其他页。隔离库示例见 [tag-pool.php](../../scripts/tests/tag-pool.php)。
 
 ## 3.4　前缀路由与控制器
 
-将 [Init.php](../../application/common/behavior/Init.php) 当前 `$keywordRoute` 区段替换为以下内容。部署时仍需保留后面的 `pathinfo_depr`、缓存初始化和域名逻辑。可对新前缀另加站点灰度开关，关闭时继续执行旧 kw 分支。
+[Init.php](../../application/common/behavior/Init.php) 仅在前台按请求路径导入 [VideoLanding::routes](../../application/common/util/VideoLanding.php) 返回的规则。后台仍可重建 `application/route.php`。ThinkPHP 去扩展名后执行路由匹配，控制器再校验原始路径。保留两个控制器的 `_empty()`，兼容已有的 `runtime/route.php`。站点根目录不要建立实体 `tag/` 和 `kw/`。
 
-```php
-$rules = ENTRANCE === 'index'
-    ? \app\common\util\VideoLanding::routes(request()->pathinfo()) : [];
-if ($rules) {
-    \think\Route::import($rules);
-}
-config('url_route_on', !empty($rules) || $config['rewrite']['route_status']);
-```
+- [Tag.php](../../application/index/controller/Tag.php) 处理广场和片单。仅在目标有效时规范化 `/tag`、`-1.html` 和显式 `?sort=hot`。支持 `score` 和 `new`，排序页禁止索引，规范地址指向同页默认排序。其他排序、错误后缀、前导零、越界或空页返回 404、`no-store`、`X-Robots-Tag: noindex`。合并和下线仅跳转一次，目标自身必须已启用、可展示且无重定向。
+- [VodTagPage.php](../../application/common/model/VodTagPage.php) 通过 `active_version` 取当页固定名次，每页 24 部，上限 20 页。广场和反查批量取首屏映射，按游客详情和播放权、当前分类、资料、审核规则与播放器复核。须有至少 6 部且跨类各根有证据，不能借第二页或其他排序的作品让首屏通过。访问时移除失效卡片，不从下一页补位。重新发布时统一重排名次。缺表按未开放处理，连接或映射异常返回 503、`Retry-After` 和 `no-store`。
+- [Kw.php](../../application/index/controller/Kw.php) 只为 `kw`、`kw/` 新增广场分支。其余路径仍严格匹配 40 位小写十六进制词，查询串不能覆盖 slug。非电影按分类调整描述，选集和往期节目用真实线路和原集序号生成站内链接。
+- [SeoLinks.php](../../application/common/model/SeoLinks.php) 通过 `hub('tag')`、`hub('kw')` 和 `blocks($slot, $context)` 分别返回广场和场景区块。两个广场各自在没有有效内容时返回 404。菜单与页脚只在对应广场有效时显示。
+- [All.php](../../application/common/controller/All.php) 的 `landingPage()` 在复核后用规范路径、活动版本、页码、排序及数据摘要隔离缓存。保留域名、端口、设备、站点标识和原单片词缓存键。命中缓存仍发送相应响应头。[Rss.php](../../application/index/controller/Rss.php) 在读取三份 XML 缓存之前同样核验片单和词清单。
 
-[实际规则数组](../../application/common/util/VideoLanding.php) 中 `kw$`、`kw/<slug>$` 都交 `kw/index`，`tag$`、`tag/<token>$` 都交 `tag/index`。TP 剥离扩展名再匹配，变量名避开后台 `__pattern__.tag`。现有 `nginx.htaccess` 将非文件请求交 `index.php?s=…`，不要建立实体 `/tag/` 或 `/kw/` 目录。若存在旧 `runtime/route.php`，部署时备份后重建路由和模板缓存。保留 `_empty()`，不信任操作名、`?slug=` 或 `?page=`。
-
-以下为 `application/index/controller/Tag.php` 接线骨架。依赖拟增的 `VodTagPage` 和 `SeoLinks`。先实现两模型再注册。`fetch()` 用于首期避免旧缓存串页，接好第 5 章缓存键与失效后再打开默认排序整页缓存。
-
-```php
-<?php
-namespace app\index\controller;
-
-use app\common\util\VideoLanding;
-use think\Response;
-
-class Tag extends Base
-{
-    public function _empty()
-    {
-        return $this->index();
-    }
-
-    public function index()
-    {
-        $route = VideoLanding::parse(request()->pathinfo(), $_GET['sort'] ?? 'hot');
-        if (!$route || ($route['hub'] ?? 'tag') !== 'tag') {
-            return $this->missing();
-        }
-        $tags = model('VodTagPage');
-        if (isset($route['hub'])) {
-            $blocks = $tags->hubBlocks();
-            if (!$blocks) {
-                return $this->missing();
-            }
-            if ($route['normalize']) {
-                return Response::create('', 'html', 301, ['Location'=>$route['path'], 'Cache-Control'=>'no-store']);
-            }
-            $this->assign(VideoLanding::hub('tag', $blocks) + ['hasKw'=>$tags->hasKwHub()]);
-            return Response::create($this->fetch('tag/index'), 'html', 200);
-        }
-
-        $data = $tags->resolve($route);
-        $decision = VideoLanding::decision($route, $data['tag'], $data['replacement']);
-        if ($decision['status'] === 404) {
-            return $this->missing();
-        }
-        if ($decision['status'] === 301) {
-            return Response::create('', 'html', 301, $decision['headers']);
-        }
-        if (!$data['films']) {
-            return $this->missing();
-        }
-        $blocks = model('SeoLinks')->blocks('tag', $data['context']);
-        $this->assign(VideoLanding::detail($data['tag'], $data['films'], $route['page'],
-            (int)$data['tag']['valid_count'], $route['sort'], $blocks));
-        return Response::create($this->fetch('tag/detail'), 'html', 200, $decision['headers']);
-    }
-
-    private function missing()
-    {
-        return Response::create('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>未找到片单</title>'
-            . '<h1>未找到片单</h1><a href="/">返回首页</a></html>', 'html', 404,
-            ['X-Robots-Tag'=>'noindex', 'Cache-Control'=>'no-store']);
-    }
-}
-```
-
-**`VodTagPage::resolve` 契约。** 返回 `tag, replacement, films, context` 四键。无记录时前两项为 null，后两项为空数组。明确缺表时按未开启处理。连接失败、超时或映射不一致由异常层返回 503、`Retry-After` 和 `no-store` 并告警。禁止吞掉全部异常转为 404。
-
-- 从 `Db::name('VodTagPage')` 精确查 slug，读出活动版本。解码 JSON 字段。合并或下线只查直接目标。只允许经批准的等价目标、可公开、有效数达标且无后续跳转。不存在等价替代的永久下线返回 404。`-1.html` 仅在原对象有效时 301 到首页。超出站点上限 20 或实际页数均 404。
-- 使用批量主键查和游客、播放器快照复核活跃映射，按 `VideoTagRules` 同样的条件核验。首期优先检查当前页和能证明至少 6 部且每根均有作品的候选。若有资料变动、脏版本或失效记录，先重算受影响标签并刷新有效数与顺序，重算期间返回临时不可用；不能在两个页号之间随意补位导致作品重复。定时全量对账覆盖绕过事件的变更。
-- 每页最多 24 部，最多开放前 480 个位置。用分页前排好的 rank 范围查 ID，批量查影片、恢复顺序，按分类缓存补 `type/type_1`。用 `mac_url_vod_detail` 构建相对站内地址，评分再经 `Vod::withPublicScores`。只传 `vod_name,vod_year,vod_pic,url,display_score,score_source` 给卡片。`context` 放 tag_id、活动版本、根、页号、当前页影片 ID。不可向模板暴露播放地址。
-- 热搜总览在 [Kw::index](../../application/index/controller/Kw.php) 原正则之前仅分支处理 `pathinfo()` 严格等于 `kw` 或 `kw/`。调用 `VideoLanding::parse`、`model('SeoLinks')->kwHubBlocks()`。有内容时 `/kw` 301 到 `/kw/`，`/kw/` 用 `VideoLanding::hub('kw',$blocks) + ['hasTag'=>…]` 渲染 `kw/hub`。空广场不放入口，直接请求走原 `notFound()`。其他路径原封不动走 40 位旧逻辑与 `_empty()`，不能将无效 slug 兜底到广场。
-
-[下一章：海螺模板和挂载组件](04-conch.md)
+[海螺展示位](04-conch.md) · [星河 P1 操作清单](P1-operations.md)

@@ -45,7 +45,9 @@ $redis = new class {
 $expected = ['p:flag_' . md5('list'), 'p:www.zglzh.com_0_flag_index/index_20261226_scores_',
     'p:www.zglzh.com:443_0_flag_kw/index_20261226_scores_kw/' . sha1('watch') . '.html',
     'p:m.zglzh.com_1_flag_vod/detail_20261226_scores_page=1&id=12'];
-foreach (['kw/index', 'rss/index', 'rss/baidu', 'rss/google'] as $page) {
+$expected[] = 'p:flag_seo_links_1_' . md5('film');
+foreach (['kw/index', 'kw/hub', 'tag/index', 'tag/detail', 'vod/type', 'vod/show', 'vod/play', 'vod/search',
+    'rss/index', 'rss/baidu', 'rss/google'] as $page) {
     $expected[] = "p:www.zglzh.com_0_flag_{$page}_20261226_scores_page=1";
     $expected[] = "p:m.zglzh.com_1_flag_{$page}_20261226_scores_page=2";
 }
@@ -54,6 +56,8 @@ foreach (range(1, 110) as $id) {
 }
 $keep = ['flag_vod_detail_12_', 'p:flag_collect_break_vod', 'p:flag2_vod_detail_12_',
     'p:xflag_vod_detail_12_', 'p:m.zglzh.com_1_other_vod/detail_key=flag_', 'p:flag_type_list',
+    'p:flag_seo_links_1_' . md5('film') . '_other', 'p:flag_vod_detail_backup',
+    'p:www.zglzh.com_0_flag_tag/detail2_key', 'p:m.zglzh.com_0_flag_kw/hub2_key',
     'p:m.zglzh.com_1_flag_rss/bing_key', 'p:www.zglzh.com_0_flag_kw/index2_key',
     'p:www.other.com_0_xflag_rss/google_key', 'p:www.other.com_0_other_kw/index_flag_',
     'p:www.other.com_0_flag_kw/index_key', 'p:www.zglzh.com.example.org_0_flag_rss/index_key',
@@ -71,6 +75,33 @@ rejectRefresh(function () use ($redis) { LongtailRefresh::purge($redis, 'flag', 
 $redis->pages = [];
 rejectRefresh(function () use ($redis) { LongtailRefresh::purge($redis, 'flag', 'p:'); }, 'SCAN');
 
+// 可选的本机临时实例。随机键前缀与站点标识双重隔离，不使用业务配置。
+if ($port = getenv('SOURCE_TEST_REDIS_PORT')) {
+    $server = new \Redis();
+    verifyRefresh(ctype_digit($port) && (int)$port > 0 && (int)$port <= 65535
+        && $server->connect('127.0.0.1', (int)$port, 2), '隔离 Redis 不可用');
+    $namespace = 'p1_' . bin2hex(random_bytes(10)) . ':';
+    $flag = 'site' . bin2hex(random_bytes(6));
+    $makeKey = static function ($key) use ($namespace, $flag) {
+        return $namespace . str_replace('flag', $flag, $key);
+    };
+    $testKeys = array_map($makeKey, array_merge($expected, $keep));
+    try {
+        foreach ($testKeys as $key) {
+            $server->rawCommand('SET', $key, 'test', 'EX', '60');
+        }
+        verifyRefresh(LongtailRefresh::purge($server, $flag, $namespace . 'p:') === count($expected)
+            && LongtailRefresh::purge($server, $flag, $namespace . 'p:') === 0, '实测失效数量或重试错误');
+        foreach (array_map($makeKey, $keep) as $key) {
+            verifyRefresh($server->rawCommand('GET', $key) === 'test', '删除了非目标键');
+        }
+    } finally {
+        foreach (array_chunk($testKeys, 100) as $chunk) {
+            $server->rawCommand('DEL', ...$chunk);
+        }
+    }
+}
+
 $file = tempnam(sys_get_temp_dir(), 'bb-');
 try {
     $link = '<a target="_blank" href="/index.html"><font color=>index.html</font></a>';
@@ -83,9 +114,18 @@ try {
         $handle = curl_init();
         verifyRefresh(curl_setopt_array($handle, $opts), '当前 cURL 扩展不支持静态化请求参数');
         curl_close($handle);
-        file_put_contents($file, 'test');
+        file_put_contents($file, '<html><body data-seo-home="p1"><a href="/tag/">全部标签</a>'
+            . '<a href="/tag/action-films.html">动作片</a></body></html>');
         return [200, $link];
     });
+    foreach (['error', '<html data-seo-home="p1"><a href="/tag/action-films.html">动作片</a></html>'] as $bad) {
+        rejectRefresh(function () use ($file, $link, $bad) {
+            LongtailRefresh::rebuild($file, function () use ($file, $link, $bad) {
+                file_put_contents($file, $bad);
+                return [200, $link];
+            });
+        }, '静态首页');
+    }
     // 单独验证 HTTP 状态、响应标记和磁盘写入时间。
     foreach ([[502, $link, 0], [200, '任务关闭', 0], [200, false, 0], [200, $link, 60]] as [$status,$body,$age]) {
         rejectRefresh(function () use ($file, $status, $body, $age) {

@@ -54,9 +54,9 @@ final class LongtailRefresh
         }
         // 列表和详情数据键只有站点标识。整页键额外限定主站和移动站的 Host。
         $tag = preg_quote($flag, '~');
-        $pattern = '~^' . preg_quote($prefix, '~') . '(?:' . $tag . '_(?:[a-f0-9]{32}$|vod_detail_)'
+        $pattern = '~^' . preg_quote($prefix, '~') . '(?:' . $tag . '_(?:[a-f0-9]{32}$|vod_detail_[0-9]*_[^&]*$|seo_links_[0-9]+_[a-f0-9]{32}$)'
             . '|(?i:(?:(?:www|m)\.)?zglzh\.com)(?::[0-9]+)?_[01]_' . $tag
-            . '_(?:index/index|vod/detail|kw/index|rss/(?:index|baidu|google))_)~D';
+            . '_(?:index/index|vod/(?:index|type|show|detail|play|search)|kw/(?:index|hub)|tag/(?:index|detail)|rss/(?:index|baidu|google))_)~D';
         $cursor = '0';
         $deleted = 0;
         do {
@@ -114,6 +114,20 @@ final class LongtailRefresh
                 $message .= '，cURL ' . (trim(substr($reason, 0, 160)) ?: '传输失败');
             }
             throw new RuntimeException($message . '，请核对 bb 任务、WAF 与 index.html');
+        }
+        // 任务成功页并不能证明落盘的是当前版本。合法空池和手动退回旧模块都允许。
+        $html = file_get_contents($index);
+        if (!$html || !preg_match('~data-seo-home="(p1|legacy)"~', $html, $mode)
+            || stripos($html, '</html>') === false) {
+            throw new RuntimeException('静态首页缺少完整的海螺首页标识，请检查编译模板及写入结果');
+        }
+        if ($mode[1] === 'p1') {
+            foreach (['tag','kw'] as $kind) {
+                if (preg_match('~href="(/[^"]*?/' . $kind . '/|/' . $kind . '/)[a-z0-9-]+\.html"~', $html, $match)
+                    && strpos($html, 'href="' . $match[1] . '"') === false) {
+                    throw new RuntimeException("静态首页存在 $kind 详情但缺少广场入口");
+                }
+            }
         }
     }
 }

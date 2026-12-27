@@ -35,7 +35,9 @@
                         {/php}
                         <div class="hl-list-wrap{if in_array($obj.type_id, explode(',',$id))} hl-wide-wrap{/if}">
                             <ul class="hl-vod-list{if in_array($obj.type_id, explode(',',$id))} hl-wide-list{/if} clearfix">
+                            {php}$seoPageIds = [];{/php}
                             {maccms:vod num="36" paging="yes" half="3" pageurl="vod/show" type="current" order="desc" by="time"}
+                                {php}$seoPageIds[] = (int)$vo['vod_id'];{/php}
                                 <li class="hl-list-item{if in_array($obj.type_id, explode(',',$id))} hl-col-xs-6{else/} hl-col-xs-4{/if} hl-col-sm-3 hl-col-md-20w hl-col-lg-2">
                                 {include file="widget/vod-item"}
                                 </li>
@@ -57,6 +59,14 @@
         $('.hl-total').html('{$__PAGING__.record_total}');
     </script>
 </div>   
+{php}
+$seoBlocks = model('SeoLinks')->blocks('show', [
+    'type_id'=>$obj['type_id'], 'ids'=>$seoPageIds,
+    'filters'=>array_intersect_key($param, array_flip(['area','year','class','lang','page'])),
+]);
+{/php}
+{notempty name="seoBlocks"}<div class="container">{include file="module/seo-links"}</div>{/notempty}
+{php}unset($seoBlocks, $seoPageIds);{/php}
 {include file="public/foot"}
 </div>
 </body>
