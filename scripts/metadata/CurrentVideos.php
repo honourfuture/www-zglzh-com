@@ -3,6 +3,7 @@ namespace Zglzh\Metadata;
 
 use app\common\model\Vod;
 use app\common\model\VodLongtail;
+use app\common\util\LongtailWords;
 use app\common\util\MoviePlayback;
 use app\common\util\VideoTagRules;
 use RuntimeException;
@@ -22,6 +23,7 @@ final class CurrentVideos
     private $players;
     private $guards = [];
     private $names = [];
+    private $versions = [];
 
     public function __construct(Store $s, int $now)
     {
@@ -32,18 +34,6 @@ final class CurrentVideos
         if (array_diff(array_keys(self::QUOTAS), $this->roots)) {
             throw new RuntimeException('存在无游客访问权限的根分类，停止整池同步');
         }
-    }
-
-    private function reserved(): array
-    {
-        $s = $this->store;
-        $table = $s->vod . '_tag_alias';
-        $probe = $s->db->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');
-        $probe->execute([$table]);
-        if (!$probe->fetchColumn()) {
-            return [];
-        }
-        return array_fill_keys($s->db->query("SELECT word_key FROM $table")->fetchAll(\PDO::FETCH_COLUMN), true);
     }
 
     // 不把未访问过的随机点击算作需求。常青组使用有本月有效点击且跨周仍有需求的旧片。
@@ -97,14 +87,20 @@ final class CurrentVideos
                 ++$this->scanned;
                 $cursor = (int)$v['vod_id'];
                 $root = $this->roots[$v['type_id']] ?? 0;
-                if (!$root || !($rank = $this->group($v))) {
+                if (!$root) {
                     continue;
                 }
-                $name = MovieKeywords::videoTitle($v['vod_name'], $root);
+                // 掉榜老片也可能与热播新片重名。只保留计数，避免为全库每部影片常驻一份数组。
+                $name = MovieKeywords::key(LongtailWords::videoName($v['vod_name'], $root));
                 if ($name === '') {
                     continue;
                 }
-                $this->noteName($v, $name);
+                $version = $name . '/' . LongtailWords::videoVersion($v);
+                $this->names[$name] = ($this->names[$name] ?? 0) + 1;
+                $this->versions[$version] = ($this->versions[$version] ?? 0) + 1;
+                if (!($rank = $this->group($v))) {
+                    continue;
+                }
                 [$group,$score] = $rank;
                 $groups[$root][$group][$cursor] = $score;
                 if (count($groups[$root][$group]) === 1024) {
@@ -120,25 +116,15 @@ final class CurrentVideos
         return $groups;
     }
 
-    private function noteName(array $v, string $title): void
-    {
-        $key = MovieKeywords::key($title);
-        $year = preg_match('/^\d{4}$/D', $v['vod_year']) && $v['vod_year'] >= 1888 && $v['vod_year'] <= date('Y')
-            ? $v['vod_year'] . '年' : '';
-        $area = preg_split('~[,，、;；/／|]+~u', $v['vod_area'])[0];
-        $area = preg_match('/^[\p{L}]{2,10}$/uD', $area) && !in_array($area, ['未知','不详','暂无','内详'], true) ? $area : '';
-        $this->names[$key][$v['vod_id']] = $year . $area;
-    }
-
     private function distinctTitle(array $v, int $root): string
     {
         $name = MovieKeywords::videoTitle($v['vod_name'], $root);
-        $versions = $this->names[MovieKeywords::key($name)] ?? [];
-        if (count($versions) < 2) {
+        $key = MovieKeywords::key($name);
+        if ($name === '' || ($this->names[$key] ?? 0) < 2) {
             return $name;
         }
-        $version = $versions[$v['vod_id']] ?? '';
-        if (!$version || array_count_values($versions)[$version] !== 1) {
+        $version = LongtailWords::videoVersion($v);
+        if (!$version || ($this->versions[$key . '/' . $version] ?? 0) !== 1) {
             $this->store->review(['reason'=>'ambiguous_video','vod_id'=>$v['vod_id']]);
             return '';
         }
@@ -165,7 +151,7 @@ final class CurrentVideos
                 }
                 $lines = MoviePlayback::sources($v, $this->players, false, true);
                 if ($lines) {
-                    $result[$v['vod_id']] = [$v, $lines];
+                    $result[$v['vod_id']] = [$v, $lines, $this->roots[$v['type_id']]];
                 }
             }
         }
@@ -175,7 +161,7 @@ final class CurrentVideos
     public function pool(LongtailPool $table, array $previous, int $budget): array
     {
         $pool = $used = [];
-        $seen = $this->reserved() + $table->inactiveManualKeys();
+        $seen = $table->reservedKeys();
         $retained = $this->videos(array_unique(array_column($previous, 'vod_id')));
         foreach ($previous as $slug=>$term) {
             $id = $term['vod_id'];
@@ -186,13 +172,11 @@ final class CurrentVideos
                 }
                 continue;
             }
-            [$v] = $retained[$id];
-            $root = $this->roots[$v['type_id']];
+            [$v, , $root] = $retained[$id];
             $key = MovieKeywords::key($term['keyword']);
             if (isset($seen[$key]) || ++$this->counts[$root] > self::QUOTAS[$root]) {
                 throw new RuntimeException('已启用词存在重复、占用标签别名或超出分类配额，请先复核');
             }
-            $this->noteName($v, MovieKeywords::videoTitle($v['vod_name'], $root));
             $this->guards[$id] = sha1(Store::json($v));
             $pool[$slug] = $term;
             $used[$id][$term['intent']] = $seen[$key] = true;
@@ -222,7 +206,7 @@ final class CurrentVideos
                     $rows = $this->videos($ids);
                     foreach ($ids as $id) {
                         ++$rank;
-                        if (!isset($rows[$id])) {
+                        if (!isset($rows[$id]) || $rows[$id][2] !== $root) {
                             continue;
                         }
                         [$v,$lines] = $rows[$id];

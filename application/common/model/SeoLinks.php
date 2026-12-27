@@ -31,7 +31,7 @@ class SeoLinks extends Base
     {
         try {
             return $this->enabled() && ($kind === 'tag' ? $this->hasTag() : $this->hasKw());
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             error_log('Video menu unavailable: ' . get_class($e));
             return false;
         }
@@ -133,13 +133,16 @@ class SeoLinks extends Base
         }
         $tags = self::group(model('VodTagPage')->active(), 'category_id');
         $types = $keywords ? model('Type')->getCache('type_list') : [];
+        $guest = $keywords && !empty($GLOBALS['config']['user']['status']) ? (model('Group')->getCache()[1] ?? []) : null;
         foreach (self::ROOTS as $root=>$name) {
             $links = self::tags($tags[$root] ?? []);
             if (!$keywords) {
                 self::add($blocks, $name, $links, count($links), 'tag');
             } elseif ($root && !empty($terms[$root])) {
                 $more = [];
-                if (!empty($types[$root]['type_mid'])) {
+                // 子类可看不代表游客能进入根频道。与 Base::check_user_popedom(..., 1) 一致。
+                if (!empty($types[$root]['type_mid']) && ($guest === null || (!empty($guest['group_popedom'][$root][1])
+                    && strpos(',' . ($guest['group_type'] ?? ''), ",$root,") !== false))) {
                     $type = $types[$root] + ['type'=>$types[$root], 'type_1'=>['type_id'=>0, 'type_en'=>'']];
                     $more = ['label'=>$name . '频道', 'url'=>mac_url_type($type)];
                 }
@@ -386,7 +389,7 @@ class SeoLinks extends Base
                 case 'kw': return $this->film($slot, $context);
                 case 'tag': return $this->playlist($context);
             }
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             error_log('Video recommendations unavailable: ' . get_class($e));
         }
         return [];

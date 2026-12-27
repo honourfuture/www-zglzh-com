@@ -41,13 +41,7 @@ final class MovieKeywords
 
     public static function videoTitle(string $raw, int $root): string
     {
-        $raw = mb_convert_kana($raw, 'as', 'UTF-8');
-        $title = self::title($raw);
-        $season = $root === 1 ? 0 : Matcher::season($raw);
-        if ($season < 0 || $title === '') {
-            return '';
-        }
-        return $title . ($season ? '第' . $season . '季' : '');
+        return self::field(LongtailWords::videoName($raw, $root), 80, false);
     }
 
     /** 每个意图只给第一个有证据的问法。播出年份和地区只用明确资料。 */
@@ -55,16 +49,13 @@ final class MovieKeywords
     {
         $area = self::field($vod['vod_area'], 12);
         $genre = self::field($vod['vod_class'], 14);
-        $year = preg_match('/^\d{4}$/D', $vod['vod_year']) && $vod['vod_year'] >= 1888 && $vod['vod_year'] <= date('Y')
-            ? $vod['vod_year'] : '';
-        $category = [1=>'电影', 2=>'电视剧', 3=>'综艺', 4=>'动漫'][$root];
+        $subject = LongtailWords::videoSubject($root, $vod['vod_year'], $area, $genre);
         $intro = [1=>'剧情介绍', 2=>'剧情介绍', 3=>'节目简介', 4=>'故事简介'][$root];
         $watch = [1=>'播放线路', 2=>'选集', 3=>'往期节目', 4=>'选集'][$root];
         $info = [1=>'演员表', 2=>'多少集', 3=>'嘉宾名单', 4=>'故事简介'][$root];
         $choices = ['watch'=>[$title . $watch], 'info'=>array_unique([$title . $info, $title . $intro])];
-        if ($area && $genre && ($year || $root > 2)) {
-            $subject = preg_replace('/(电影|电视剧|综艺|动漫|片)$/u', '', $genre) . $category;
-            $choices['combo'] = [($root < 3 ? $year : '') . $area . $subject . $title];
+        if ($subject !== '') {
+            $choices['combo'] = [$subject . $title];
         }
         $terms = [];
         foreach ($choices as $intent=>$variants) {
@@ -72,7 +63,7 @@ final class MovieKeywords
             foreach ($variants as $keyword) {
                 $term = compact('keyword','intent','weight') + ['source'=>'template'];
                 if (mb_strlen($keyword, 'UTF-8') <= 96
-                    && \app\common\model\VodLongtail::supported($term, $vod, $lines)) {
+                    && \app\common\model\VodLongtail::supported($term, $vod, $lines, $root)) {
                     $terms[] = $term;
                     break;
                 }

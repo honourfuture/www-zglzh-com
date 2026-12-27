@@ -32,6 +32,7 @@ $audit = $vod . '_audit';
 $page = $vod . '_tag_page';
 $map = $vod . '_tag_map';
 $alias = $vod . '_tag_alias';
+$longtail = $vod . '_longtail';
 $signal = $vod . '_signal';
 $custom = "$dir.json";
 $refreshes = 0;
@@ -98,6 +99,13 @@ try {
     $lock = new Store($cfg, true, 'test-lock', true, 'tags');
     checkPool(strpos($run([], 1)['error'], '任务运行中') !== false, '未使用同步锁');
     unset($lock);
+    $db->exec(str_replace('mac_vod_longtail', $longtail, file_get_contents("$root/docs/sql/2026-12-26-movie-longtail.sql")));
+    $db->exec("INSERT INTO $longtail (vod_id,keyword,slug,intent,source,score,batch_id,created_at,updated_at)
+        VALUES (1,'香港 动作电影',SHA1('manual'),'watch','manual',10,'manual',NOW(),NOW())");
+    $preview = $run(['--dry-run','--limit=8']);
+    checkPool($preview['active'] === 7 && $preview['tags']['hongkong-action-movies']['decision'] === 'longtail_conflict',
+        '标签主词占用已启用的人工长尾词');
+    $db->exec("UPDATE $longtail SET status=0");
     $db->exec("CREATE TABLE $signal (signal_vod_id INT PRIMARY KEY,tmdb_score DECIMAL(3,1),rank_week INT,rank_popular INT)");
     $db->exec("INSERT INTO $signal VALUES (1,0,100,0),(2,0,0,200),(3,0,0,100)");
     $first = $run($publish);
@@ -133,6 +141,24 @@ try {
     $run([$r1], 2);
     $run([$r2,'--dry-run']);
     checkPool($snapshot() === $latest && $refreshes === 3, '越序撤回或预览写库');
+    $entry = $db->query("SELECT entry_id,before_json FROM $audit WHERE target='tag_page' ORDER BY entry_id DESC LIMIT 1")
+        ->fetch(PDO::FETCH_ASSOC);
+    $db->exec("UPDATE $audit SET target='other' WHERE entry_id={$entry['entry_id']}");
+    $changed = $snapshot();
+    checkPool($run([$r2], 2)['reason'] === 'rollback_incomplete' && $snapshot() === $changed && $refreshes === 3,
+        '缺失一条审计时仍撤回了批内的其他页');
+    $db->exec("UPDATE $audit SET target='tag_page',before_json='null' WHERE entry_id={$entry['entry_id']}");
+    $changed = $snapshot();
+    checkPool($run([$r2], 2)['reason'] === 'rollback_audit' && $snapshot() === $changed && $refreshes === 3,
+        '前快照被改写时误将已有页面撤为墓碑');
+    $db->prepare("UPDATE $audit SET before_json=? WHERE entry_id=?")->execute([$entry['before_json'], $entry['entry_id']]);
+    foreach ([1, 2] as $version) {
+        $db->exec("UPDATE $map SET hot_rank=99 WHERE tag_id=1 AND version=$version AND hot_rank=1");
+        $changed = $snapshot();
+        $run([$r2], 2);
+        checkPool($snapshot() === $changed && $refreshes === 3, '活动或历史映射损坏时未保留现场');
+        $db->exec("UPDATE $map SET hot_rank=1 WHERE tag_id=1 AND version=$version AND hot_rank=99");
+    }
     $db->exec("UPDATE $page SET priority=priority-1 WHERE tag_id=1");
     $changed = $snapshot();
     $run([$r2], 2);
@@ -149,6 +175,9 @@ try {
     $db->exec("UPDATE $vod SET vod_lock=0 WHERE vod_id=11");
     $run([$r2]);
     checkPool($snapshot()[0] === $initial[0] && $snapshot()[2] === $initial[2], '第二批未恢复版本和别名');
+    // 兼容已有不含批次大小与快照摘要的审计。
+    $db->exec("UPDATE $audit SET evidence_json=JSON_REMOVE(evidence_json,'$.batch_size','$.snapshot_sha256')
+        WHERE target='tag_page' AND state='applied'");
     $run([$r1]);
     checkPool($scalar("SELECT COUNT(*) FROM $page WHERE status=3 AND active_version=0") == 8
         && !$scalar("SELECT COUNT(*) FROM $alias") && $scalar("SELECT COUNT(*) FROM $audit WHERE state='undone'") == 10,
@@ -157,10 +186,19 @@ try {
     $run(['--publish','--limit=1']);
     checkPool($scalar("SELECT active_version FROM $page WHERE tag_id=1") == 3, '回滚后复用了不可变版本');
     $source = json_decode(file_get_contents("$root/docs/seo-video-landing/examples-20.json"), true);
+    $quoted = ['seo_title'=>'精选:"香港动作片"：功夫对拆与街头追逐'] + $source[0];
+    file_put_contents($custom, Store::json([$quoted]));
+    $run(["--input=$custom",'--dry-run']);
+    file_put_contents($custom, str_replace('"area_any":', '"\u0061rea_any":["香港"],"area_any":', Store::json([$quoted])));
+    checkPool(strpos($run(["--input=$custom"], 1)['error'], '重复对象键') !== false, '嵌套规则重复键未拒绝');
     $ongoing = array_column($source, null, 'slug')['mainland-ongoing-dramas'];
     file_put_contents($custom, Store::json([$ongoing]));
     $preview = $run(["--input=$custom"]);
     checkPool($preview['tags']['mainland-ongoing-dramas']['decision'] === 'p1_ongoing_hold', '在更待审规则未生效');
+    checkPool($preview['input_sha256'] === hash_file('sha256', $custom), '审核摘要未使用实际文件字节');
+    file_put_contents($custom, "\n", FILE_APPEND);
+    $run(["--input=$custom",'--publish','--sha256=' . $preview['input_sha256']], 1);
+    file_put_contents($custom, Store::json([$ongoing]));
     $run(["--input=$custom",'--publish'], 1);
     $run(["--input=$custom",'--publish','--sha256=' . str_repeat('0', 64)], 1);
     $run(["--input=$custom",'--publish','--sha256=' . $preview['input_sha256']]);
@@ -174,16 +212,30 @@ try {
     $overlap['aliases'] = ['待审动作影单','待审动作港片','待审香港功夫片'];
     file_put_contents($custom, Store::json([$overlap]));
     checkPool($run(["--input=$custom"])['tags']['test-hong-kong']['decision'] === 'merge', '与既有集合重叠的片单应待审合并');
+    $db->exec("UPDATE $longtail SET keyword='香港 动作片',status=1");
     $db->exec("UPDATE $vod SET vod_pwd_play='hidden' WHERE vod_id=1");
     $thin = $run(['--publish','--limit=1']);
     checkPool($thin['active'] === 0 && $scalar("SELECT status FROM $page WHERE tag_id=1") == 3
         && !$scalar("SELECT COUNT(*) FROM $alias"), '已发布作品不足六部应撤下并清除别名');
     $run(['--rollback=' . $thin['batch_id']], 2);
     $db->exec("UPDATE $vod SET vod_pwd_play='' WHERE vod_id=1");
+    $changed = $snapshot();
+    $calls = $refreshes;
+    checkPool($run(['--rollback=' . $thin['batch_id']], 2)['reason'] === 'rollback_longtail'
+        && $snapshot() === $changed && $refreshes === $calls, '恢复历史别名时占用已启用的长尾词');
+    $review = $run(['--publish','--limit=1']);
+    checkPool($review['active'] === 0 && $review['changes'] === 1 && $review['tags']['hongkong-action-movies']['decision'] === 'longtail_conflict'
+        && $scalar("SELECT keyword FROM $longtail WHERE status=1") === '香港 动作片' && !$scalar("SELECT COUNT(*) FROM $alias"),
+        '标签重新发布时覆盖已启用长尾词');
+    $run(['--rollback=' . $review['batch_id']]);
+    $db->exec("UPDATE $longtail SET status=0");
+    $db->prepare("UPDATE $audit SET target='other' WHERE batch_id=?")->execute([$thin['batch_id']]);
+    checkPool($run(['--rollback=' . $thin['batch_id']], 2)['reason'] === 'rollback_incomplete', '整批审计缺失未按冲突处理');
+    $db->prepare("UPDATE $audit SET target='tag_page' WHERE batch_id=?")->execute([$thin['batch_id']]);
     $run(['--rollback=' . $thin['batch_id']]);
     echo "PASS TagPool dry-run, P1 caps, lock, rank versions, snapshots, rollback conflicts, refresh retry and partial import\n";
 } finally {
-    foreach (['vod_tag_page','vod_tag_map','vod_tag_alias','vod_audit','vod_signal','vod','group','type'] as $name) {
+    foreach (['vod_tag_page','vod_tag_map','vod_tag_alias','vod_longtail','vod_audit','vod_signal','vod','group','type'] as $name) {
         $db->exec("DROP TABLE IF EXISTS $prefix$name");
     }
     if (is_file($custom)) {

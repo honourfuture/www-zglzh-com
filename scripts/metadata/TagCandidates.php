@@ -12,7 +12,7 @@ require_once __DIR__ . '/MovieKeywords.php';
 final class TagCandidates
 {
     // 预检使用固定字段和 Schema 中的长度边界。正式导入前另跑完整 Draft 2020-12 校验。
-    public static function read(array $paths): array
+    public static function read(array $paths, ?array &$digests = null): array
     {
         $schema = json_decode(file_get_contents(dirname(__DIR__, 2) . '/docs/seo-video-landing/tags.schema.json'), true, 32, JSON_THROW_ON_ERROR);
         $defs = $schema['$defs'];
@@ -22,9 +22,23 @@ final class TagCandidates
             if (strpos($file, '://') !== false || !stream_is_local($file) || !is_file($file) || filesize($file) > 2097152) {
                 throw new InvalidArgumentException('只接受 2 MiB 以内的本地 JSON 文件');
             }
-            $batch = json_decode(file_get_contents($file), false, 24, JSON_THROW_ON_ERROR);
+            // 审核摘要必须对应实际解析的字节。限制本次读取长度，防止预检后文件被替换或扩写。
+            $raw = file_get_contents($file, false, null, 0, 2097153);
+            if ($raw === false || strlen($raw) > 2097152) {
+                throw new InvalidArgumentException('无法读取完整的标签审核文件，文件上限 2 MiB');
+            }
+            if ($digests !== null) {
+                $digests[$file] = hash('sha256', $raw);
+            }
+            $batch = json_decode($raw, false, 24, JSON_THROW_ON_ERROR);
             if (!is_array($batch) || !$batch || count($tags) + count($batch) > 100) {
                 throw new InvalidArgumentException('批次必须为非空数组，一次最多 100 条');
+            }
+            // 合法 JSON 中，字符串外的每个冒号都对应一个对象成员。解码后变少即有重复键，
+            // 包括普通键与 Unicode 转义写法重复，或同一对象的嵌套字段被整个覆盖。
+            $structure = preg_replace('~"(?:[^"\\\\]++|\\\\.)*+"~s', '', $raw);
+            if ($structure === null || substr_count($structure, ':') !== self::memberCount($batch)) {
+                throw new InvalidArgumentException('标签审核文件存在重复对象键或无法核对字段数量');
             }
             foreach ($batch as $i=>$obj) {
                 $where = basename($file) . '[' . $i . ']';
@@ -105,6 +119,17 @@ final class TagCandidates
             }
         }
         return $tags;
+    }
+
+    private static function memberCount($value): int
+    {
+        $count = is_object($value) ? count((array)$value) : 0;
+        foreach ($value as $item) {
+            if (is_array($item) || is_object($item)) {
+                $count += self::memberCount($item);
+            }
+        }
+        return $count;
     }
 
     private static function text($value, array $spec, string $field): void

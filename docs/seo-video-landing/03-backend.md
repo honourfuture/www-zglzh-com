@@ -108,6 +108,8 @@ job=/www/private/zglzh/run-sync-video-tags.sh
 
 退出码 0 表示执行完成，1 表示异常，2 表示冲突。遇到越序、快照不符或旧映射失效时保留现场，不刷新，不回滚同批中的其他页。隔离库示例见 [tag-pool.php](../../scripts/tests/tag-pool.php)。
 
+**批次完整性与词归属。** 标签审计的 `evidence_json` 记录 `batch_size` 与 `snapshot_sha256`，长尾整池审计记录 `snapshot_sha256`。摘要用于检测快照损坏。旧批次没有摘要时，标签按页面批号逐一核对审计，长尾按原插入数和新旧行身份校验。实写撤回同时锁定当前与待恢复的映射。审计缺行、重复、名次被改动，或待恢复的词已归另一池时整批中止。发布标签前检查现有启用长尾词，提交事务中再次核验。电影旧入口与四类入口都避开标签主词、别名和人工停用词。
+
 ## 3.4　前缀路由与控制器
 
 [Init.php](../../application/common/behavior/Init.php) 仅在前台按请求路径导入 [VideoLanding::routes](../../application/common/util/VideoLanding.php) 返回的规则。后台仍可重建 `application/route.php`。ThinkPHP 去扩展名后执行路由匹配，控制器再校验原始路径。保留两个控制器的 `_empty()`，兼容已有的 `runtime/route.php`。站点根目录不要建立实体 `tag/` 和 `kw/`。
@@ -116,6 +118,7 @@ job=/www/private/zglzh/run-sync-video-tags.sh
 - [VodTagPage.php](../../application/common/model/VodTagPage.php) 通过 `active_version` 取当页固定名次，每页 24 部，上限 20 页。广场和反查批量取首屏映射，按游客详情和播放权、当前分类、资料、审核规则与播放器复核。须有至少 6 部且跨类各根有证据，不能借第二页或其他排序的作品让首屏通过。访问时移除失效卡片，不从下一页补位。重新发布时统一重排名次。缺表按未开放处理，连接或映射异常返回 503、`Retry-After` 和 `no-store`。
 - [Kw.php](../../application/index/controller/Kw.php) 只为 `kw`、`kw/` 新增广场分支。其余路径仍严格匹配 40 位小写十六进制词，查询串不能覆盖 slug。非电影按分类调整描述，选集和往期节目用真实线路和原集序号生成站内链接。
 - [SeoLinks.php](../../application/common/model/SeoLinks.php) 通过 `hub('tag')`、`hub('kw')` 和 `blocks($slot, $context)` 分别返回广场和场景区块。两个广场各自在没有有效内容时返回 404。菜单与页脚只在对应广场有效时显示。
-- [All.php](../../application/common/controller/All.php) 的 `landingPage()` 在复核后用规范路径、活动版本、页码、排序及数据摘要隔离缓存。保留域名、端口、设备、站点标识和原单片词缓存键。命中缓存仍发送相应响应头。[Rss.php](../../application/index/controller/Rss.php) 在读取三份 XML 缓存之前同样核验片单和词清单。
+- [All.php](../../application/common/controller/All.php) 的 `landingPage()` 在复核后用规范路径、活动版本、页码、排序及数据摘要隔离缓存。保留域名、端口、设备、站点标识及旧电影词缓存键。剧集、综艺和动漫词将实际可选集数和线路计入摘要。非默认排序还要检查同页号的默认排序目标，避免 canonical 指向空页。
+- [Rss.php](../../application/index/controller/Rss.php) 在读取 XML 缓存之前用 [SeoFeed.php](../../application/common/model/SeoFeed.php) 复核影片、文章、播放链接、标签与长尾。后台直接渲染海螺模板时调用同一模型。
 
 [海螺展示位](04-conch.md) · [星河 P1 操作清单](P1-operations.md)

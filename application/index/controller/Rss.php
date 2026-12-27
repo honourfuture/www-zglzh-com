@@ -1,6 +1,5 @@
 <?php
 namespace app\index\controller;
-use think\Controller;
 
 class Rss extends Base
 {
@@ -28,11 +27,8 @@ class Rss extends Base
     // 与前台共用实时准入清单。先复核再读整页缓存，避免影片已下架而 XML 仍引用旧词或片单。
     private function feed(string $name): void
     {
-        $enabled = model('SeoLinks')->enabled();
-        $tagFeedMode = $name === 'index' ? 'rss' : 'urlset';
-        $kwItems = model('VodLongtail')->sitemap($enabled && $tagFeedMode === 'rss');
-        $tagItems = $enabled ? model('VodTagPage')->sitemapItems($tagFeedMode) : [];
-        echo $this->landingPage('rss/' . $name, compact('kwItems', 'tagItems', 'tagFeedMode'), []);
+        $feedItems = model('SeoFeed')->items($name);
+        echo $this->landingPage('rss/' . $name, compact('feedItems'), []);
     }
 
     public function so()

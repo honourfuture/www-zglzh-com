@@ -1,6 +1,6 @@
 # 5　四类长尾词扩容、展示位与上线验收
 
-本章是对[电影长尾词现行流程](../movie-longtail.md)的改造设计。批次预检已复用公开的 `canPublish()`、`filterPublicTypes()`、`MovieKeywords::blocked()`，原 `publicTypes()` 保留游客组读取逻辑。文中配额、开关、接口和监控阈值均为建议值。模板文件需要接线，线上任务仍按原参数运行。不要把 70 个候选标签直接当作已审核页面，也不要对当前 CLI 传入大于 100 的 `--top`。
+P1 已在[原电影长尾词流程](../movie-longtail.md)上接入四类词池和海螺模板。四类写入须显式启用，生产任务未调整。监控阈值和后续阶段为建议值。70 个候选标签还需逐批审核，旧电影入口的 `--top` 上限仍为 100。
 
 ## 5.1　P1 已实现的读写边界
 
@@ -23,7 +23,7 @@
 
 4. 选集页用实际线路、集号和站内播放地址。多源能重复收录同一集，禁止把线路选项相加当总集数。总集数、更新进度、完结状态须与 `vod_total/vod_serial/vod_isend`、实际正片及编辑资料一致，冲突时去掉该词。日期用“首播”“播出”前核验资料，不能把 `vod_time` 当首播时间。普通演职员字段不能自动推出主持或配音身份。新证据字段要补进候选、发布复核、`resolve()` 和入口批量复核的投影，避免只在生成时检查一次。
 5. 创建及读取都要检查 `VodLongtail::canPublish()`、游客公开分类及 `MoviePlayback::sources()`。游客详情权限 `[2]` 与播放权限 `[3]`、试看 `[5]`、积分不同，见 [Base::check_user_popedom](../../application/index/controller/Base.php)。开启用户系统时，对承诺游客可直接播放的词再核对游客组、播放权限及积分，跳过仅试看内容。验源只验证播放器与 URL 格式，保留站内播放页的权限检查。前台不输出源地址。
-6. `supported()` 目前为私有方法，检查豆瓣分及部分价格、版本条件。让批量校验与 `resolve()` 在模型内部共同调用，再补齐通用评分、剧情、演职员、选集等条件。评分统一通过 `Vod::withPublicScores()`，只接受有效豆瓣或 TMDB 分并标来源，缺失显示“暂无评分”并移除评分承诺词。禁止按 HD、积分为零或标题猜测“免费、未删减、完整版”。新增词默认排除这些承诺。旧词还要逐项复核明确备注、权益与版本依据。站点、采集、内置及 `LONGTAIL_BLOCK_WORDS` 过滤同时用于候选和人工词。Suggest 保持默认关闭，开启后只替换已验证的同义问法。
+6. CLI、批量展示和 `resolve()` 共用 `VodLongtail::supported()`，核验评分、剧情、演职员、选集及版本条件。四类模板复核片名、季号、重名版本及组合词承诺的年份、地区和题材。重名判定覆盖掉榜旧作。评分通过 `Vod::withPublicScores()` 取有效豆瓣或 TMDB 分并标来源，缺失显示“暂无评分”并移除评分承诺词。禁止按 HD、积分为零或标题猜测“免费、未删减、完整版”。新增词默认排除这些承诺。旧词还要逐项复核明确备注、权益与版本依据。站点、采集、内置及 `LONGTAIL_BLOCK_WORDS` 过滤同时用于候选和人工词。Suggest 保持默认关闭，开启后只替换已验证的同义问法。
 
 ### 写入顺序
 
@@ -76,7 +76,7 @@ ORDER BY t.score DESC, m.hot_rank ASC, t.id DESC LIMIT 96;
 1. [baidu.html](../../template/conch/html/rss/baidu.html) 与 [google.html](../../template/conch/html/rss/google.html) 均为 `urlset`，在现有 `rss/longtail` 后加入 `rss/tag`，输出 `url/loc`。[index.html](../../template/conch/html/rss/index.html) 是 RSS 2.0，必须在 `channel` 内以 RSS 模式加入 `item/title/link/guid`。三个入口保留原影片及文章。统一用 `mac_canonical_url()` 及 XML 实体转义。只提交有内容的广场、可索引标签首屏和有效长尾详情，排除排序、搜索、别名、历史版本、非 200 及 noindex。分页靠真实上一页、下一页链接发现。
 2. `VodLongtail::sitemap()` 需要单独按 `id > 上次最大ID ORDER BY id LIMIT 100` 迭代，游标按读取行推进，整批都不合格仍继续。放量后从一致发布快照离线生成清单，避免每个 XML 请求扫描并校验全池。RSS 只保留近期变化，完整清单走 Sitemap。以真实页面重要变化写 `lastmod`，无法确定就省略。
 3. [robots.txt](../../robots.txt) 声明现有的 RSS、百度和 Google 三个 XML 入口，保留搜索和 API 抓取限制。P1 从当前有效版本动态产生清单，未发布静态分片索引。RSS 仅纳入七天内更新的新增类型条目。百度及 Google 收录可索引首屏、两个有效广场和合格长尾。
-4. [All::landingPage](../../application/common/controller/All.php) 按路径、有效数据摘要、页号、排序与版本读取缓存。请求先复核影片、权限和页面状态，响应保留 noindex。原长尾详情仍用已有路径缓存键。
+4. [All::landingPage](../../application/common/controller/All.php) 按路径、有效数据摘要、页号、排序与版本读取缓存。请求先复核影片、权限和页面状态，响应保留 noindex。旧电影词保留原路径缓存键，剧集、综艺和动漫词对选集和线路变化重新渲染。三份 XML 的缓存摘要包含公开的影片与文章，Google 另复核实际可播放的线路、集号和缩略图字段。
 5. [LongtailRefresh](../../scripts/metadata/LongtailRefresh.php) 按前缀、站点标识和域名白名单分批清理，覆盖两广场、片单、详情、播放、筛选、频道、搜索、首页和三份 XML。[SourceRefresh](../../scripts/sources/SourceRefresh.php) 采集时同时清列表、广场和 XML，域名替换保持定向刷新。自定义模板名需额外核对选择器，禁止清空 Redis。
 6. 标签与长尾按各自审计目标领取待办。刷新只确认开始前已提交的待办。静态首页模式下使用本机 HTTPS 触发 bb，检查证书、HTTP 状态、生成链接、文件大小、修改时间、首页标识和入口。失败保留待办，用对应命令的 `--refresh-only` 补刷。
 

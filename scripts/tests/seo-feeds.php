@@ -1,5 +1,5 @@
 <?php
-// 保留海螺原始 maccms:vod / maccms:art 循环。文章、影片、片单和词均来自同一隔离库。
+// 使用海螺完整模板。文章、影片、片单和词均来自同一隔离库。
 use app\index\controller\Art;
 use app\index\controller\Rss;
 use app\index\controller\Vod;
@@ -8,6 +8,7 @@ use think\Db;
 use think\Request;
 use think\Response;
 use think\Route;
+use think\Template;
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
@@ -36,16 +37,16 @@ $guest[1]['group_type'] = ',1,2,20,21,30,31,';
 $guest[1]['group_popedom'][31] = [2=>1];
 Cache::set('test_type_list', $types);
 Cache::set('test_group_list', $guest);
-$article = $db['prefix'] . 'art';
-$sql = file_get_contents(APP_PATH . 'install/sql/install.sql');
-webCheck(preg_match('/CREATE TABLE .mac_art. (\(.+?\) ENGINE=MyISAM[^;]+)/s', $sql, $matches), '文章表结构变化');
-Db::execute("CREATE TEMPORARY TABLE $article " . $matches[1]);
 $special = '甲 & 乙 ]]> 第三期';
 Db::name('Art')->insert(['art_id'=>42,'type_id'=>31,'art_status'=>1,'art_name'=>'文章' . $special,
     'art_time'=>time(),'art_content'=>'<p>正文' . $special . '</p>','art_note'=>'','art_title'=>'标题']);
 Db::execute("UPDATE $vod SET vod_status=0 WHERE vod_id BETWEEN 7 AND 481");
+Db::execute("UPDATE $vod SET vod_pic=CONCAT('upload/',vod_id,'.jpg') WHERE vod_id<>6");
+Db::execute("UPDATE $vod SET vod_content=? WHERE vod_id=3", ["简介\x01" . str_repeat('长', 2100)]);
 Db::execute("UPDATE $vod SET vod_time=?,vod_name=?,vod_content=? WHERE vod_id=1",
     [time(), '电影' . $special, '<p>简介' . $special . '</p>']);
+Db::execute("UPDATE $vod SET vod_play_from=?,vod_play_url=?,vod_pic=? WHERE vod_id=2",
+    ['off$$$ok', 'bad$$$bad#第2集$https://private.example/2', 'upload/pic a.jpg']);
 
 $paths = [$tag,'/tag/six-movies.html',$kw];
 $checkPage = static function (string $url) use ($visit, $special): string {
@@ -74,12 +75,25 @@ $checkPage = static function (string $url) use ($visit, $special): string {
         && strpos($response->getContent(), 'noindex') === false, "链接不可索引 $url");
     return $path;
 };
-foreach (['index','baidu','google'] as $name) {
+$renderFeed = static function (string $name): string {
     Request::create("https://www.zglzh.com/rss/$name.xml")->module('index')->controller('Rss')->action($name);
     ob_start();
     (new Rss())->$name();
-    $doc = simplexml_load_string(ob_get_clean(), 'SimpleXMLElement', LIBXML_NONET);
+    return ob_get_clean();
+};
+$template = new Template(['view_path'=>RUNTIME_PATH, 'taglib_pre_load'=>'app\common\taglib\Maccms']);
+foreach (['index','baidu','google'] as $name) {
+    $xml = $renderFeed($name);
+    $doc = simplexml_load_string($xml, 'SimpleXMLElement', LIBXML_NONET);
     webCheck($doc !== false, "$name XML 无法解析");
+    // 后台 Make::rss() 直接渲染模板，没有前台控制器传入的 feedItems。
+    ob_start();
+    $template->display(file_get_contents($base . "rss/$name.html"), ['maccms'=>$config['site']]);
+    $direct = ob_get_clean();
+    $withoutClock = static function ($body) {
+        return preg_replace('~<pubDate>[^<]+</pubDate>~', '', $body, 1);
+    };
+    webCheck($withoutClock($direct) === $withoutClock($xml), "$name 直接渲染与控制器清单不同");
     $rss = $name === 'index';
     $urls = $doc->xpath($rss ? '/rss/channel/item/link' : '/*[local-name()="urlset"]/*[local-name()="url"]/*[local-name()="loc"]');
     $seen = [];
@@ -103,15 +117,56 @@ foreach (['index','baidu','google'] as $name) {
                 && in_array($description . $special, $descriptions, true), 'RSS 实体编码或原文丢失');
         }
     } elseif ($name === 'google') {
-        $videos = $doc->xpath('//*[local-name()="content_loc"]');
-        webCheck(count($videos) === 7, 'Google 影片链接缺失');
+        $videos = $doc->xpath('//*[local-name()="player_loc"]');
+        webCheck(count($videos) === 6 && !$doc->xpath('//*[local-name()="content_loc"]')
+            && count($doc->xpath('//*[local-name()="thumbnail_loc"]')) === 6, 'Google 播放器或缩略图字段错误');
+        foreach ($doc->xpath('//*[local-name()="description"]') as $text) {
+            webCheck(mb_strlen((string)$text, 'UTF-8') <= 2048, '视频描述截断失败');
+        }
         foreach ($videos as $item) {
             $path = $checkPage((string)$item);
             webCheck(!isset($seen[$path]), "Google 播放地址重复 $path");
             $seen[$path] = true;
         }
+        webCheck(isset($seen['/player/2/index_2_2.html']), 'Google 未选择实际可用的原线路及集号');
+        $images = array_map('strval', $doc->xpath('//*[local-name()="image"]/*[local-name()="loc"]'));
+        webCheck(count($images) === 6 && in_array('https://www.zglzh.com/upload/pic%20a.jpg', $images, true)
+            && !isset($seen['/player/6/index_1_1.html']), '本地海报应为绝对 URL，缺图保留详情但不报视频');
         $titles = array_map('trim', $doc->xpath('//*[local-name()="title"]'));
         webCheck(in_array('电影' . $special, $titles, true), 'Google 视频标题实体编码丢失');
     }
 }
-echo "PASS  full Conch XML feeds, original VOD/article loops and playback, unique 200 URLs, XML entities\n";
+// 同时启用列表和整页缓存，保持长尾、标签 URL 不变，只改变原始文章、影片与播放权限。
+$GLOBALS['config']['app']['cache_page'] = 1;
+$GLOBALS['config']['app']['cache_core'] = 1;
+Db::execute("UPDATE $vod SET vod_status=1,vod_time=? WHERE vod_id=55", [time()]);
+foreach (['index','baidu','google'] as $name) {
+    $xml = $renderFeed($name);
+    $writes = Cache::$writeTimes;
+    webCheck($xml === $renderFeed($name) && $writes === Cache::$writeTimes
+        && strpos($xml, '/show/55.html') !== false && strpos($xml, '/artdetail-42.html') !== false, "$name 缓存未命中");
+}
+Db::execute("UPDATE $article SET art_status=0 WHERE art_id=42");
+Db::execute("UPDATE $vod SET vod_status=0 WHERE vod_id=55");
+Db::execute("UPDATE $vod SET vod_play_url='' WHERE vod_id=2");
+foreach (['index','baidu','google'] as $name) {
+    $xml = $renderFeed($name);
+    webCheck(simplexml_load_string($xml, 'SimpleXMLElement', LIBXML_NONET)
+        && strpos($xml, '/show/55.html') === false && strpos($xml, '/artdetail-42.html') === false
+        && strpos($xml, '/player/2/') === false && strpos($xml, '/show/2.html') !== false
+        && strpos($xml, 'private.example') === false, "$name 仍含已下架、不可播或私有地址");
+}
+$guest[1]['group_popedom'][20][3] = 0;
+Cache::set('test_group_list', $guest);
+$xml = $renderFeed('google');
+webCheck(strpos($xml, '/player/1/') === false && strpos($xml, '/show/1.html') !== false
+    && strpos($xml, '/player/482/') !== false, '仅撤销一类播放权时站点地图范围错误');
+$guest[1]['group_popedom'][20][2] = 0;
+Cache::set('test_group_list', $guest);
+Db::execute("UPDATE $vod SET vod_status=1,vod_time=? WHERE vod_id BETWEEN 100 AND 210", [time()]);
+foreach (['index','baidu','google'] as $name) {
+    $xml = $renderFeed($name);
+    webCheck(strpos($xml, '/show/1.html') === false && strpos($xml, '/show/482.html') !== false,
+        "$name 未复核详情权限");
+}
+echo "PASS  full Conch XML feeds, public catalog, valid playback, unique 200 URLs and cached revocations\n";

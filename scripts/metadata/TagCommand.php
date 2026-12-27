@@ -51,9 +51,10 @@ final class TagCommand
                 || stripos(realpath($file), realpath($root) . DIRECTORY_SEPARATOR) === 0 || filesize($file) > 2097152) {
                 throw new RuntimeException('仅接受站外本地 JSON 绝对路径，最多 2 MiB');
             }
-            $digest = hash_file('sha256', $file);
-            $tags = TagCandidates::read([$file]);
-            if ($digest !== hash_file('sha256', $file) || (isset($options['publish']) && empty($options['sha256']))) {
+            $digests = [];
+            $tags = TagCandidates::read([$file], $digests);
+            $digest = $digests[$file];
+            if (isset($options['publish']) && empty($options['sha256'])) {
                 throw new RuntimeException('自定义文件须先预览，再以 --sha256=审核摘要 发布');
             }
         } else {

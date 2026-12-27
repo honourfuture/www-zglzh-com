@@ -46,6 +46,35 @@ final class LongtailWords
         return mb_strtolower(preg_replace('/[^\p{L}\p{N}]+/u', '', self::normalize($text)), 'UTF-8');
     }
 
+    // 生成、重名判定与实时复核共享季号和版本口径。不把采集更新时间当上映年份。
+    public static function videoName(string $raw, int $root): string
+    {
+        [$title, $season] = self::parseTitle(mb_convert_kana($raw, 'as', 'UTF-8'));
+        if (!$title || ($root !== 1 && $season < 0)) {
+            return '';
+        }
+        return $title . ($root !== 1 && $season ? '第' . $season . '季' : '');
+    }
+
+    public static function videoVersion(array $vod): string
+    {
+        $year = preg_match('/^\d{4}$/D', $vod['vod_year']) && $vod['vod_year'] >= 1888 && $vod['vod_year'] <= date('Y')
+            ? $vod['vod_year'] . '年' : '';
+        $area = trim(preg_split('~[,，、;；/／|]+~u', $vod['vod_area'])[0]);
+        $area = preg_match('/^[\p{L}]{2,10}$/uD', $area) && !in_array($area, ['未知','不详','暂无','内详'], true) ? $area : '';
+        return $year . $area;
+    }
+
+    public static function videoSubject(int $root, string $year, string $area, string $genre): string
+    {
+        $category = [1=>'电影', 2=>'电视剧', 3=>'综艺', 4=>'动漫'][$root] ?? '';
+        if (!$category || !$area || !$genre || ($root < 3 && (!$year || !preg_match('/^\d{4}$/D', $year)
+            || $year < 1888 || $year > date('Y')))) {
+            return '';
+        }
+        return ($root < 3 ? $year : '') . $area . preg_replace('/(电影|电视剧|综艺|动漫|片)$/u', '', $genre) . $category;
+    }
+
     public static function blocked(string $key): bool
     {
         static $site, $extra, $words;

@@ -119,22 +119,28 @@ $seoBlocks = model('SeoLinks')->blocks('kw', [
 {/notempty}
 ```
 
-以下是已接入的片段示意，位于 `rss/baidu.html`、`rss/google.html` 原 `rss/longtail` 后、`</urlset>` 前。`sitemapItems` 读取发布清单，返回 `[['label'=>'…','url'=>'https://www.zglzh.com/tag/…html']]`，含有内容的两个广场各一次。原长尾片段仍负责单片 URL。
+三份模板都通过 [SeoFeed](../../application/common/model/SeoFeed.php) 取得 `catalog`、`keywords`、`tags` 三组数据。动态请求在查整页缓存前由控制器传入 `$feedItems`，后台 `Make::rss()` 直接渲染时由模板取数。影片和文章各取最近 100 条游客可看的详情，去掉跳转和受限记录。标签和长尾独立复核，不受这两个 100 条窗口限制。
+
+下段以 Google 模板为例。`rss/baidu.html` 和 `rss/google.html` 在 `rss/longtail` 后、`</urlset>` 前加入 `rss/tag`。两座广场分别在对应分区有数据时收录。热搜广场只认四个 P1 根分类，其他根的旧词仍保留原详情地址。回频道的链接还需游客有该根的列表权限。
 
 ```html
 {php}
+$feedItems = $feedItems ?? model('SeoFeed')->items('google');
+$kwItems = $feedItems['keywords'];
+$tagItems = $feedItems['tags'];
 $tagFeedMode = 'urlset';
-$tagItems = model('VodTagPage')->sitemapItems('urlset');
 {/php}
 {include file="rss/tag"}
 ```
 
-下段位于 `rss/index.html` 现有长尾循环后、`</channel>` 前。仅取最近有实质更新的条目。`Rss` 控制器会先传入有效的 `$kwItems` 和 `$tagItems`，模板直接渲染时才执行下述查询。三处均受入口开关保护，清单缺失时传空数组，保留原 RSS 及既有影片、文章、单片词。
+Google 视频扩展使用实际可播的站内 `video:player_loc` 和绝对地址 `video:thumbnail_loc`。标题、缩略图、描述或播放权限不足时仅保留可访问的详情。描述上限 2,048 字符，不把采集源写入 XML。字段依据见 [Google 视频 Sitemap 规范](https://developers.google.com/search/docs/crawling-indexing/sitemaps/video-sitemaps)。
+
+下段位于 `rss/index.html` 现有长尾循环后、`</channel>` 前。P1 的 RSS 只取七天内更新的标签和单片词。展示开关关闭时保留原单片词清单。
 
 ```html
 {php}
 $tagFeedMode = 'rss';
-$tagItems = model('VodTagPage')->sitemapItems('rss');
+$tagItems = $feedItems['tags'];
 {/php}
 {include file="rss/tag"}
 ```

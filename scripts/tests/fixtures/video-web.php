@@ -68,10 +68,10 @@ foreach (['tag/index','tag/detail','kw/hub','kw/index','module/seo-meta','module
     file_put_contents(RUNTIME_PATH . $tpl . '.html', preg_replace('~\{include file="public/(meta|head|foot)"\}~', '', $html));
 }
 file_put_contents(RUNTIME_PATH . 'public/include.html', file($base . 'public/include.html')[0]);
-// 隔离原影片和文章循环，保留三份 XML 的真实入口及标签、长尾 include。
+// tag-web 只断言 P1 URL 集合。seo-feeds 另用原始模板覆盖影片和文章循环。
 foreach (['index','baidu','google','tag','longtail'] as $feed) {
     $xml = file_get_contents($base . 'rss/' . $feed . '.html');
-    $xml = preg_replace('~\{maccms:(vod|art)\s.*?\{/maccms:\1\}~s', '', $xml);
+    $xml = preg_replace('~\{foreach name="feedItems\.catalog".*?\{/foreach\}~s', '', $xml);
     file_put_contents(RUNTIME_PATH . 'rss/' . $feed . '.html', $xml);
 }
 Config::set(require APP_PATH . 'config.php');
@@ -143,6 +143,9 @@ $alias = $vod . '_tag_alias';
 $sql = file_get_contents(APP_PATH . 'install/sql/install.sql');
 webCheck(preg_match('/CREATE TABLE .mac_vod. (\(.+?\) ENGINE=MyISAM[^;]+)/s', $sql, $m), '影片结构变更');
 Db::execute("CREATE TEMPORARY TABLE $vod " . $m[1]);
+$article = $db['prefix'] . 'art';
+webCheck(preg_match('/CREATE TABLE .mac_art. (\(.+?\) ENGINE=MyISAM[^;]+)/s', $sql, $m), '文章表结构变化');
+Db::execute("CREATE TEMPORARY TABLE $article " . $m[1]);
 $sql = file_get_contents(ROOT_PATH . 'docs/sql/2026-12-26-movie-longtail.sql');
 Db::execute(str_replace(['CREATE TABLE','mac_vod_longtail'], ['CREATE TEMPORARY TABLE',$terms], $sql));
 $sql = file_get_contents(ROOT_PATH . 'docs/sql/2026-12-27-video-tags.sql');

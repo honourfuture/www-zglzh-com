@@ -2,6 +2,7 @@
 namespace app\common\model;
 
 use app\common\util\MoviePlayback;
+use app\common\util\VideoTagRules;
 use think\Db;
 
 class LongtailRecommendations extends Base
@@ -65,7 +66,8 @@ class LongtailRecommendations extends Base
             $ids = array_merge($ids, $query->limit(48)->column('vod_id'));
         }
         $query = Db::name('Vod')->alias('v')->field('v.vod_id,v.vod_en,v.vod_time,v.type_id,v.vod_name,v.vod_pic,'
-            . 'v.vod_year,v.vod_class,v.vod_area,v.vod_actor,v.vod_director,v.vod_remarks,v.vod_state,v.vod_douban_score');
+            . 'v.vod_year,v.vod_class,v.vod_area,v.vod_actor,v.vod_director,v.vod_remarks,v.vod_state,v.vod_douban_score,'
+            . 'v.vod_status,v.vod_points,v.vod_points_play,v.vod_pubdate');
         if (Vod::hasSignals()) {
             foreach (['rank_week', 'rank_popular'] as $field) {
                 $ids = array_merge($ids, Db::name('VodSignal')->where($field, '>', 0)
@@ -111,8 +113,9 @@ class LongtailRecommendations extends Base
         ], array_keys($types), (int)$vod['vod_id']);
 
         $ranked = [];
+        $now = time();
         foreach ($rows as $row) {
-            if (preg_match('/预告|花絮|抢先看|即将上映|暂无资源/u', $row['vod_remarks'] . $row['vod_state'])) {
+            if (!VideoTagRules::eligible($row, $now)) {
                 continue;
             }
             $facts = [];
@@ -143,7 +146,7 @@ class LongtailRecommendations extends Base
                 $facts['同为' . $year . '年' . $channel] = $periodFocus ? 42 : 12;
             }
             $heat = max((int)($row['rank_week'] ?? 0), (int)($row['rank_popular'] ?? 0));
-            if ($heat > 0) {
+            if ($heat > 0 && !$target['cross']) {
                 $facts[!empty($row['rank_week']) ? '本周热榜' : '人气榜' . $channel] =
                     ($term['intent'] === 'watch' ? 65 : 12) + min(12, (int)log($heat, 2));
             }
@@ -155,7 +158,6 @@ class LongtailRecommendations extends Base
             $weight = array_sum($facts);
             if ($target['cross']) {
                 $row['reason'] = $channel . ' · ' . $row['reason'];
-                $weight = min(25, $weight);
             }
             if (strpos($keyword, '评分') !== false) {
                 $weight += 5 * $row['display_score'];
@@ -171,31 +173,41 @@ class LongtailRecommendations extends Base
             return $b['weight'] <=> $a['weight'] ?: $a['tie'] <=> $b['tie'];
         });
 
-        // 大字段只为排名靠前的候选批量读取，播放串不进入视图。
-        $shortlist = array_slice(array_keys($ranked), 0, 32);
+        // 同类先排，最多两部跨类延伸放在末尾。避免跨类的高分作品挤占同类候选及播放串读取额度。
+        $local = $other = [];
+        foreach ($ranked as $id=>$item) {
+            if ($types[$item['row']['type_id']]['cross']) {
+                $other[] = $id;
+            } else {
+                $local[] = $id;
+            }
+        }
+        $other = array_slice($other, 0, 6);
+        $shortlist = array_merge(array_slice($local, 0, 32 - count($other)), $other);
         $streams = Db::name('Vod')->where('vod_id', 'in', $shortlist)
             ->column('vod_play_from,vod_play_url', 'vod_id');
-        $result = [];
-        $crossCount = 0;
+        $result = $cross = [];
         $names = [self::titleKey($vod['vod_name']) => true];
         foreach ($shortlist as $id) {
             $row = $ranked[$id]['row'];
-            $name = self::titleKey($row['vod_name']);
-            if (!$name || isset($names[$name]) || empty($streams[$id]) || !MoviePlayback::sources($streams[$id], $players, true)) {
+            $extension = $types[$row['type_id']]['cross'];
+            if ($extension ? count($cross) >= 2 : count($result) >= 12) {
                 continue;
             }
-            if ($types[$row['type_id']]['cross'] && ++$crossCount > 2) {
+            $name = self::titleKey($row['vod_name']);
+            if (!$name || isset($names[$name]) || empty($streams[$id]) || !MoviePlayback::sources($streams[$id], $players, true)) {
                 continue;
             }
             $names[$name] = true;
             $row['type'] = $types[$row['type_id']];
             $row['type_1'] = $types[$row['type']['type_pid']] ?? ['type_id' => 0, 'type_en' => ''];
             $row['url'] = mac_url_vod_detail($row);
-            $result[] = $row;
-            if (count($result) === 12) {
-                break;
+            if ($extension) {
+                $cross[] = $row;
+            } else {
+                $result[] = $row;
             }
         }
-        return $result;
+        return array_merge(array_slice($result, 0, 12 - count($cross)), $cross);
     }
 }

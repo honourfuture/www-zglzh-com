@@ -14,16 +14,20 @@ final class VideoLanding
     /** 仅供 Init 前台分支接线。保留现有 kw 目标，TP 去扩展名后匹配，控制器再核验原路径。 */
     public static function routes(string $path): array
     {
+        // 错误后缀、保留名和多余路径也必须进入控制器，避免框架把第二段当作操作名。
+        $fallback = ['merge_extra_vars'=>true];
         if ($path === 'kw' || strpos($path, 'kw/') === 0) {
             return [
                 'kw$'=>['kw/index', [], []],
                 'kw/<slug>$'=>['kw/index', ['ext'=>'html'], ['slug'=>'[0-9a-f]{40}']],
+                'kw/<invalid>$'=>['kw/index', $fallback, ['invalid'=>'[\s\S]*']],
             ];
         }
         if ($path === 'tag' || strpos($path, 'tag/') === 0) {
             return [
                 'tag$'=>['tag/index', [], []],
                 'tag/<token>$'=>['tag/index', ['ext'=>'html'], ['token'=>'[a-z][a-z0-9-]{2,66}']],
+                'tag/<invalid>$'=>['tag/index', $fallback, ['invalid'=>'[\s\S]*']],
             ];
         }
         return [];

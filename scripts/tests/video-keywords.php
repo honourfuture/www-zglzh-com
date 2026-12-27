@@ -92,6 +92,7 @@ try {
             $insert->execute([$id, 20 + $group, $name, $id === 207 ? '2022' : '2023', $now, $url]);
         }
     }
+    $insert->execute([900, 22, '作品208', '2001', 1, $url]); // 不在热榜、常青或近期候选池内的同名旧作
     $run(['--top=96'], 1);
     $run(['--per-movie=8'], 1);
     putenv('LONGTAIL_PROFILE=unknown');
@@ -127,6 +128,7 @@ try {
         && $refreshes === 2 && array_slice($all, 0, 2) === $initial, '第二批配额、保留、幂等错误');
     checkVideoWords(in_array('征途第2季选集', $words, true) && in_array('征途第3季多少集', $words, true)
         && in_array('重拍剧（2023年中国大陆版）选集', $words, true) && in_array('重拍剧（2022年中国大陆版）选集', $words, true)
+        && in_array('作品208（2023年中国大陆版）选集', $words, true) && !in_array('作品208选集', $words, true)
         && !in_array('作品101播放线路', $words, true) && !preg_match('/同名作品|疑问|作品[56]01/u', implode(',', $words)),
         '季号、重名、歧义、别名占用或预告/循环排除错误');
     checkVideoWords(count(array_unique(array_map([MovieKeywords::class,'key'], $words))) === count($words), '规范词重复');
@@ -191,6 +193,23 @@ try {
     $pdo->exec("UPDATE $vod SET vod_name='征途第四季' WHERE vod_id=201");
     checkVideoWords($model->resolve($slug)['status'] === 301 && !$model->active([], [201]), '换季后旧季承诺仍然有效');
     $pdo->exec("UPDATE $vod SET vod_name='征途第二季' WHERE vod_id=201");
+    $combo = $byWord['2023中国大陆悬疑电视剧征途第2季'];
+    foreach (['vod_area'=>'中国香港', 'vod_year'=>'2021', 'vod_class'=>'喜剧'] as $field=>$new) {
+        $oldValue = $pdo->query("SELECT $field FROM $vod WHERE vod_id=201")->fetchColumn();
+        $pdo->exec("UPDATE $vod SET $field='$new' WHERE vod_id=201");
+        checkVideoWords($model->resolve($combo)['status'] === 301 && $model->resolve($slug)['status'] === 200
+            && !in_array($combo, array_column($model->active(), 'slug'), true)
+            && strpos(Store::json($model->sitemap()), $combo) === false && $run(['--dry-run'])['expired'] === 1,
+            '修正片库资料后未仅撤下受影响的组合词');
+        $pdo->exec("UPDATE $vod SET $field='$oldValue' WHERE vod_id=201");
+    }
+    $pdo->exec("UPDATE $vod SET vod_year='2020' WHERE vod_id=206");
+    checkVideoWords($model->resolve($byWord['重拍剧（2023年中国大陆版）选集'])['status'] === 301 && !$model->active([], [206]),
+        '旧版年份仍被用于同名作品');
+    $pdo->exec("UPDATE $vod SET vod_year='2023' WHERE vod_id=206");
+    $pdo->exec("UPDATE $vod SET vod_name='另一部剧第二季' WHERE vod_id=201");
+    checkVideoWords($model->resolve($slug)['status'] === 301 && !$model->active([], [201]), '同季换片后仍然展示原词');
+    $pdo->exec("UPDATE $vod SET vod_name='征途第二季' WHERE vod_id=201");
     $public = $guest;
     unset($public['group_popedom'][22][3]);
     $public['group_popedom'][22][5] = 1;
@@ -223,6 +242,30 @@ try {
     $run($undo2, 2);
     $pdo->exec("UPDATE $table SET score=score-1 WHERE slug='$manual'");
     checkVideoWords($rows() === $all && $refreshes === 2, '冲突后部分写入或刷新');
+    $audit = $vod . '_audit';
+    $where = "target='longtail' AND batch_id='{$second['batch_id']}'";
+    $entry = $pdo->query("SELECT * FROM $audit WHERE $where")->fetch();
+    $pdo->exec("INSERT INTO $audit(batch_id,vod_id,target,before_json,after_json,evidence_json,state)
+        SELECT batch_id,vod_id,target,before_json,after_json,evidence_json,state FROM $audit WHERE $where");
+    $run($undo2, 2);
+    $pdo->exec("DELETE FROM $audit WHERE $where AND entry_id<>{$entry['entry_id']}");
+    $altered = json_decode($entry['before_json'], true, 512, JSON_THROW_ON_ERROR);
+    $altered[$before[2]['slug']]['score'] = '0';
+    $replace = $pdo->prepare("UPDATE $audit SET before_json=?,evidence_json=? WHERE $where");
+    $replace->execute([Store::json($altered), $entry['evidence_json']]);
+    $run($undo2, 2);
+    $replace->execute(['{', $entry['evidence_json']]);
+    $run($undo2, 2);
+    // 升级前的审计只有计数，仍须支持完整旧快照的正常倒序撤回。
+    $legacy = json_decode($entry['evidence_json'], true, 512, JSON_THROW_ON_ERROR);
+    unset($legacy['snapshot_sha256']);
+    $replace->execute(['[]', Store::json($legacy)]);
+    $run($undo2, 2);
+    $replace->execute([$entry['before_json'], Store::json($legacy)]);
+    $pdo->exec("INSERT INTO $alias VALUES ('保留的人工作品资料')");
+    $run($undo2, 2);
+    $pdo->exec("DELETE FROM $alias WHERE word_key='保留的人工作品资料'");
+    checkVideoWords($rows() === $all && $refreshes === 2, '审计损坏、重复或新增标签占用时未整批中止');
     $run($undo2);
     checkVideoWords($rows() === $before, '第二批未恢复');
     $run($undo1);
@@ -233,6 +276,11 @@ try {
     $pdo->exec("INSERT INTO {$vod}_signal(signal_vod_id,rank_week)
         SELECT vod_id,500 FROM $vod WHERE vod_id BETWEEN 101 AND 112");
     putenv('LONGTAIL_PROFILE');
+    $pdo->exec("INSERT INTO $alias VALUES ('作品101在线观看')");
+    $testAlias = $run(['--top=96','--per-movie=8']);
+    checkVideoWords(!in_array('作品101在线观看', array_column($rows(), 'keyword'), true), '旧电影入口占用了标签别名');
+    $run(['--rollback=' . $testAlias['batch_id']]);
+    $pdo->exec("DELETE FROM $alias");
     $baseline = $run(['--top=96','--per-movie=8']);
     $old = $rows();
     checkVideoWords($baseline['active'] === 96 && $baseline['selected'] === 12 && count($old) === 96, '电影旧入口回归失败');
@@ -250,6 +298,13 @@ try {
     checkVideoWords($related && $related[0]['type_id'] == 22 && count($cross) > 0 && count($cross) <= 2
         && !in_array(25, array_column($related, 'type_id')) && !in_array(26, array_column($related, 'type_id')),
         '同根优先、跨类延伸或子树过滤错误');
+    $pdo->exec("UPDATE $vod SET vod_pubdate='2099-01-01' WHERE vod_id=202");
+    $pdo->exec("UPDATE $vod SET vod_name='电影预告片' WHERE vod_id=206");
+    $pdo->exec("UPDATE $vod SET vod_douban_score=10 WHERE type_id<>22");
+    $related = model('LongtailRecommendations')->findRelated($show, ['keyword'=>'征途第2季评分','intent'=>'info']);
+    $cross = array_values(array_filter($related, static function ($item) { return $item['type']['cross']; }));
+    checkVideoWords(count($cross) === 2 && $cross === array_slice($related, -2) && count($related) <= 12
+        && !array_intersect([202,206], array_column($related,'vod_id')), '高分跨类抢占首位或推荐了未播、预告作品');
     echo "PASS  P1 quotas, 96-film migration, weekly cap, guardrails, episodes, manual terms, cursor, permissions, cross-channel and two rollbacks\n";
 } finally {
     foreach (['vod_longtail','vod_audit','vod_signal','vod_tag_alias','vod','type','group'] as $name) {

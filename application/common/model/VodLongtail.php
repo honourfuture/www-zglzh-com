@@ -10,7 +10,7 @@ use think\Db;
 class VodLongtail extends Base
 {
     protected $name = 'vod_longtail';
-    private const TERM_FIELDS = 'id,slug,vod_id,keyword,intent,status,updated_at,score';
+    private const TERM_FIELDS = 'id,slug,vod_id,keyword,intent,source,status,updated_at,score';
     private const CHECK_FIELDS = 'vod_id,type_id,vod_status,vod_lock,vod_copyright,vod_pwd,vod_pwd_play,vod_jumpurl,'
         . 'vod_play_from,vod_play_url,vod_remarks,vod_points,vod_points_play,vod_douban_score,vod_name,vod_year,'
         . 'vod_area,vod_class,vod_lang,vod_actor,vod_director,vod_pubdate,vod_blurb,vod_content,vod_total,vod_state,vod_serial,vod_isend';
@@ -98,8 +98,51 @@ class VodLongtail extends Base
         return $complete;
     }
 
+    // 按当前资料重建四类模板中明示的主体和筛选条件，避免换片、改地区或修正年份后继续承诺旧版本。
+    private static function matchesTemplate(array $term, array $vod, int $root): bool
+    {
+        if (($term['source'] ?? '') !== 'template' || $root < 1 || $root > 4) {
+            return true;
+        }
+        $word = $term['keyword'];
+        $prefix = $suffix = '';
+        if ($term['intent'] === 'combo') {
+            // 旧电影组合允许省略字段或使用分类名，演员、导演和别名另按原规则核对。
+            if (!preg_match('/^.+(?:电影|电视剧|综艺|动漫).+/u', $word) || preg_match('/主演的《|执导的《|又名/u', $word)) {
+                return true;
+            }
+            if ($root === 1 && !preg_match('/^\d{4}.+电影.+/u', $word)) {
+                return true;
+            }
+            $area = preg_split('~[,、;/|]+~u', LongtailWords::normalize($vod['vod_area']))[0];
+            $genre = preg_split('~[,、;/|]+~u', LongtailWords::normalize($vod['vod_class']))[0];
+            if ($root === 1 && (!$area || !$genre)) {
+                return substr($word, 0, 4) === $vod['vod_year'];
+            }
+            $prefix = LongtailWords::videoSubject($root, $vod['vod_year'], $area, $genre);
+            if ($prefix === '') {
+                return false;
+            }
+        } elseif (preg_match('/(选集|往期节目|多少集|嘉宾名单|节目简介|故事简介|剧情介绍|播放线路|演员表)$/uD', $word, $match)) {
+            $suffix = $match[1];
+            if ($root === 1 && !preg_match('/版）|选集|往期节目|多少集|嘉宾名单|节目简介|故事简介/u', $word)) {
+                return true;
+            }
+        } else {
+            return true;
+        }
+        $name = LongtailWords::videoName($vod['vod_name'], $root);
+        if ($name === '') {
+            return false;
+        }
+        $key = LongtailWords::key($word);
+        $version = LongtailWords::videoVersion($vod);
+        return $key === LongtailWords::key($prefix . $name . $suffix)
+            || ($version && $key === LongtailWords::key($prefix . $name . '（' . $version . '版）' . $suffix));
+    }
+
     // CLI 保留人工词、入口批量展示、独立页三处共用相同的证据。
-    public static function supported(array $term, array $vod, array $lines): bool
+    public static function supported(array $term, array $vod, array $lines, int $root = 0): bool
     {
         $word = $term['keyword'];
         $key = LongtailWords::key($word);
@@ -109,6 +152,7 @@ class VodLongtail extends Base
         }
         $remarks = trim($vod['vod_remarks'] ?? '');
         if ($key === '' || LongtailWords::blocked($key) || !$lines || $vod['vod_points'] || $vod['vod_points_play']
+            || !self::matchesTemplate($term, $vod, $root)
             || preg_match('/预告|花絮|抢先看|即将上映|暂无资源/u', $remarks . ($vod['vod_state'] ?? ''))) {
             return false;
         }
@@ -220,10 +264,13 @@ class VodLongtail extends Base
             }
             foreach ($rows as $row) {
                 $id = $row['vod_id'];
-                if (!isset($eligible[$id]) || !self::url($row['slug']) || !self::supported($row, $eligible[$id], $lines[$id])) {
+                if (!isset($eligible[$id]) || !self::url($row['slug'])) {
                     continue;
                 }
                 $vod = $eligible[$id];
+                if (!self::supported($row, $vod, $lines[$id], $allowed[$vod['type_id']])) {
+                    continue;
+                }
                 yield $row + ['url'=>self::url($row['slug']), 'root_id'=>$allowed[$vod['type_id']], 'type_id'=>(int)$vod['type_id']]
                     + array_intersect_key($vod, array_flip(['vod_name','vod_year','vod_area','vod_lang','vod_class']));
             }
@@ -232,7 +279,8 @@ class VodLongtail extends Base
 
     public function hasVisible(): bool
     {
-        return $this->visibleTerms([], [], [], 12)->valid();
+        // 与 P1 广场的四个分区一致。其他根下的合法旧词仍能通过原独立地址访问。
+        return $this->visibleTerms([1,2,3,4], [], [], 12)->valid();
     }
 
     public function active(array $roots = [], array $vodIds = [], array $typeIds = []): array
@@ -359,7 +407,7 @@ class VodLongtail extends Base
         $vod = Vod::withPublicScores([$vod])[0];
         $sources = MoviePlayback::sources($vod, config('vodplayer'), false, true);
         if ((int)$term['status'] !== 1 || !$root || !isset(self::playableTypes($types)[$vod['type_id']])
-            || !VideoTagRules::eligible($vod, time()) || !$sources || !self::supported($term, $vod, $sources)) {
+            || !VideoTagRules::eligible($vod, time()) || !$sources || !self::supported($term, $vod, $sources, $root)) {
             return ['status'=>301, 'location'=>mac_url_vod_detail($vod)];
         }
         unset($vod['vod_play_url']);

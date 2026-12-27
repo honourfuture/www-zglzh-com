@@ -186,7 +186,8 @@ class VodTagPage extends Base
             // 二页、排序、反查额外加载的作品不得改变首屏入围条件。
             $films = array_intersect_key($good[$id] ?? [], array_flip($proofIds[$id]));
             $ids = array_values(array_intersect($first[$id], array_keys($films)));
-            if (!$ids || count($films) < 6 || array_diff($tag['match_rules']['roots'] ?? [], array_column($films, 'root'))) {
+            // 跨类的额外映射只能证明根分类覆盖，不算首屏可展示作品。
+            if (count($ids) < 6 || array_diff($tag['match_rules']['roots'] ?? [], array_column($films, 'root'))) {
                 unset($tags[$id]);
                 continue;
             }
@@ -287,12 +288,15 @@ class VodTagPage extends Base
         $first = $route['sort'] === 'hot' && $route['page'] === 1;
         try {
             $page = $first ? [] : $this->ranked($tag, $route['sort'], $route['page']);
+            // 非默认排序的 canonical 指向同页号热度序列。首屏已由 checked 复核。
+            $canonical = $route['sort'] !== 'hot' && $route['page'] > 1
+                ? $this->ranked($tag, 'hot', $route['page']) : [];
         } catch (PDOException $e) {
             self::missingTable($e);
             return $result;
         }
-        [$visible, $good] = $this->checked($tags, $page, true);
-        if (!isset($visible[$id])) {
+        [$visible, $good] = $this->checked($tags, array_merge($page, $canonical), true);
+        if (!isset($visible[$id]) || ($canonical && !array_intersect(array_column($canonical, 'vod_id'), array_keys($good[$id])))) {
             return $result;
         }
         $ids = $first ? $visible[$id]['ids'] : array_column($page, 'vod_id');

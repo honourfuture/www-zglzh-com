@@ -88,7 +88,7 @@ final class LongtailCommand
                         $movies = new CurrentMovies($s, new MovieSuggest($transport), $now);
                         $table->guardMovies($movies->typeIds());
                         $pool = $movies->pool((int)($options['top'] ?? 96), (int)($options['per-movie'] ?? 8),
-                            $previous, $table->inactiveManualKeys());
+                            $previous, $table->reservedKeys());
                     }
                     $movies->checkMovies();
                     $summary['selected'] = count(array_unique(array_column($pool, 'vod_id')));

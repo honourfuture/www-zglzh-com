@@ -37,14 +37,40 @@ final class LongtailPool
         return $this->previous = $this->snapshot([]);
     }
 
-    public function inactiveManualKeys(): array
+    // 电影旧入口和四类模式共享保留词。提交/撤回时在事务内重读，避免人工停用或占用的词被重新放出。
+    public function reservedKeys(): array
     {
-        if (!$this->exists) {
-            return [];
+        $s = $this->s;
+        $lock = $s->db->inTransaction() ? ' FOR UPDATE' : '';
+        $keys = [];
+        if ($this->exists) {
+            $words = $s->db->query("SELECT keyword FROM $this->table WHERE source='manual' AND status<>1$lock")
+                ->fetchAll(\PDO::FETCH_COLUMN);
+            $keys = array_fill_keys(array_map([MovieKeywords::class, 'key'], $words), true);
         }
-        $words = $this->s->db->query("SELECT keyword FROM $this->table WHERE source='manual' AND status<>1")
-            ->fetchAll(\PDO::FETCH_COLUMN);
-        return array_fill_keys(array_map([MovieKeywords::class, 'key'], $words), true);
+        $alias = $s->vod . '_tag_alias';
+        $probe = $s->db->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');
+        $probe->execute([$alias]);
+        if ($probe->fetchColumn()) {
+            $keys += array_fill_keys($s->db->query("SELECT word_key FROM $alias$lock")->fetchAll(\PDO::FETCH_COLUMN), true);
+        }
+        return $keys;
+    }
+
+    private function occupied(array $rows): bool
+    {
+        $seen = $this->reservedKeys();
+        foreach ($rows as $row) {
+            if (!$row['status']) {
+                continue;
+            }
+            $key = MovieKeywords::key($row['keyword']);
+            if (isset($seen[$key])) {
+                return true;
+            }
+            $seen[$key] = true;
+        }
+        return false;
     }
 
     // 按进入启用池的变化计数。仅改权重不消耗名额，重新激活仍计数。
@@ -133,9 +159,15 @@ final class LongtailPool
             throw new RuntimeException('选词期间启用池已变化，请重新预览');
         }
         $after = $before;
+        if ($this->occupied($pool)) {
+            throw new RuntimeException('规范词重复、被人工停用或已由标签占用，请重新预览');
+        }
         $date = date('Y-m-d H:i:s', $now);
         foreach ($before as $slug=>$old) {
             if (!isset($pool[$slug])) {
+                if ($old['source'] === 'manual') {
+                    throw new RuntimeException('拒绝自动停用人工词');
+                }
                 $after[$slug] = ['status'=>'0', 'updated_at'=>$date, 'batch_id'=>$s->batch] + $old;
             }
         }
@@ -155,7 +187,10 @@ final class LongtailPool
         if (!$s->dry && $s->changes) {
             $audit = $s->db->prepare("INSERT INTO $s->audit
                 (batch_id,vod_id,target,before_json,after_json,evidence_json,state) VALUES (?,0,'longtail',?,?,?,'pending')");
-            $audit->execute([$s->batch, Store::json($before), Store::json($this->snapshot(array_keys($after))), Store::json($stats)]);
+            $oldJson = Store::json($before);
+            $newJson = Store::json($this->snapshot(array_keys($after)));
+            $checksum = hash('sha256', $s->batch . "\n" . $oldJson . "\n" . $newJson);
+            $audit->execute([$s->batch, $oldJson, $newJson, Store::json($stats + ['snapshot_sha256'=>$checksum])]);
         }
         return $stats + ['active'=>count($pool)];
     }
@@ -163,12 +198,17 @@ final class LongtailPool
     private function undo(string $batch): array
     {
         $s = $this->s;
-        $read = $s->db->prepare("SELECT entry_id,before_json,after_json,state FROM $s->audit
+        $read = $s->db->prepare("SELECT entry_id,before_json,after_json,evidence_json,state FROM $s->audit
             WHERE target='longtail' AND vod_id=0 AND batch_id=?" . ($s->dry ? '' : ' FOR UPDATE'));
         $read->execute([$batch]);
         $entry = $read->fetch();
         if (!$entry) {
             throw new RuntimeException('未找到对应长尾词批次');
+        }
+        if ($read->fetch()) {
+            ++$s->conflicts;
+            $s->review(['reason'=>'duplicate_longtail_audit', 'original_batch'=>$batch]);
+            return [];
         }
         if (in_array($entry['state'], ['undo_pending', 'undone'], true)) {
             return ['already_undone'=>true];
@@ -180,10 +220,17 @@ final class LongtailPool
             $s->review(['reason'=>'rollback_order', 'original_batch'=>$batch]);
             return [];
         }
-        $before = json_decode($entry['before_json'], true, 512, JSON_THROW_ON_ERROR);
-        $after = json_decode($entry['after_json'], true, 512, JSON_THROW_ON_ERROR);
+        $before = json_decode($entry['before_json'], true);
+        $after = json_decode($entry['after_json'], true);
+        $evidence = json_decode($entry['evidence_json'], true);
         // 全池比对防止旧批次复活掉榜词，或部分还原后突破总量/单片上限。
-        if (!$after || array_diff_key($before, $after) || $this->snapshot(array_keys($after)) !== $after) {
+        // 兼容历史批次仅有变更计数的证据，新批次另校验完整前后快照，防止残缺前镜像误删已有词。
+        if (!is_array($before) || !is_array($after) || !$after || !is_array($evidence)
+            || (array_key_exists('snapshot_sha256', $evidence) && $evidence['snapshot_sha256']
+                !== hash('sha256', $batch . "\n" . $entry['before_json'] . "\n" . $entry['after_json']))
+            || array_diff_key($before, $after) || count($after) - count($before) !== ($evidence['inserted'] ?? null)
+            || $this->snapshot(array_keys($after)) !== $after || !$this->canRestore($before, $after)
+            || $this->occupied($before)) {
             ++$s->conflicts;
             $s->review(['reason'=>'rollback_conflict', 'original_batch'=>$batch]);
             return [];
@@ -193,6 +240,24 @@ final class LongtailPool
             $s->db->prepare("UPDATE $s->audit SET state='undo_pending' WHERE entry_id=?")->execute([$entry['entry_id']]);
         }
         return $stats + ['active'=>array_sum(array_column($before, 'status'))];
+    }
+
+    private function canRestore(array $before, array $after): bool
+    {
+        foreach ($after as $slug=>$row) {
+            $old = $before[$slug] ?? null;
+            if ($row['source'] === 'manual' && $row !== $old) {
+                return false;
+            }
+            if (!array_key_exists($slug, $before)) {
+                continue;
+            }
+            if (!is_array($old) || array_keys($old) !== array_keys($row) || $old['id'] !== $row['id']
+                || $old['slug'] !== $slug || $old['vod_id'] !== $row['vod_id'] || $old['created_at'] !== $row['created_at']) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public function change(array $pool, int $now, ?string $rollback): array

@@ -74,7 +74,7 @@ php scripts/preview-video-tags.php --validate docs/seo-video-landing/examples-20
 php -d display_errors=stderr scripts/preview-video-tags.php docs/seo-video-landing/examples-20.json docs/seo-video-landing/extra-50.json
 ```
 
-在正式接收外来文件的入口用可检测重复键的解析器做第一步。当前 PHP `json_decode` 只能看到最后一个同名键，不能承担该检查。预检最多 100 条，多个批次发布必须与现网全集再比较。预检不写 `status`、不创建映射，也不自动调用后续同步。
+[TagCandidates::read](../../scripts/metadata/TagCandidates.php) 对同一次读取的原文计算审核摘要并解析。JSON 通过语法检查后，比对字符串外的成员分隔符数量与解码后的对象成员总数，拒绝嵌套重复键及 Unicode 转义后的同名键。预检最多 100 条，多个批次发布必须与现网全集再比较。预检不写 `status`、不创建映射，也不自动调用后续同步。
 
 ## 2.4　怎样判断“高搜索量”
 

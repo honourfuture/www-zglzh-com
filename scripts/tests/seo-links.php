@@ -50,6 +50,11 @@ webCheck($home === $links->blocks('home') && count(labels($home, '精选片单')
     && count(labels($home, '热门搜索')) === 10, '首页配额、资料不足时留空、稳定轮换');
 webCheck($links->menu('tag') && $links->menu('kw'), '公共入口');
 $hub = $links->hub('kw');
+webCheck(!array_filter(array_column($hub, 'more')), '不能向游客推荐未开放的根频道');
+$guest[1]['group_popedom'][1][1] = 1;
+Cache::set('test_group_list', $guest);
+$more = array_column($links->hub('kw'), 'more', 'title');
+webCheck(count(array_filter($more)) === 1 && $more['电影热搜']['label'] === '电影频道', '频道入口未按游客列表权限开放');
 foreach (['电影热搜'=>12,'电视剧热搜'=>1,'综艺热搜'=>3,'动漫热搜'=>3] as $title=>$limit) {
     $labels = labels($hub, $title);
     webCheck(count($labels) === $limit && count(array_unique(preg_replace('/[^\d]+/u', '', $labels))) === $limit,
@@ -105,4 +110,13 @@ putenv('SEO_VIDEO_LANDING=1');
 Db::execute("UPDATE $vod SET vod_status=0");
 webCheck(!$links->menu('kw') && !$links->menu('tag') && !$links->blocks('home')
     && strpos($render(), 'hl-movie-searches') === false, '下架后仍有空模块');
+// 旧电影入口可以指定其他根分类。独立页仍有效，但不应把空的四类广场提交给爬虫。
+$types[5] = ['type_id'=>5,'type_pid'=>0,'type_mid'=>1,'type_en'=>'archive','type_name'=>'旧电影','type_status'=>1];
+$guest[1]['group_popedom'][5] = [1=>1,2=>1,3=>1];
+$guest[1]['group_type'] .= '5,';
+Cache::set('test_type_list', $types);
+Cache::set('test_group_list', $guest);
+Db::execute("UPDATE $vod SET vod_status=1,type_id=5 WHERE vod_id=1");
+webCheck(model('VodLongtail')->active([5]) && !$links->menu('kw') && !$links->hub('kw')
+    && !model('VodTagPage')->sitemapItems(), '旧根单片词错误开放空广场');
 echo "PASS  Conch templates, four channels, contextual links, exact search, deduplication, rollback switch\n";

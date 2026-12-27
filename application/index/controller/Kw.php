@@ -1,7 +1,6 @@
 <?php
 namespace app\index\controller;
 
-use app\common\model\Vod;
 use app\common\model\VodLongtail;
 use app\common\util\VideoLanding;
 use think\Response;
@@ -32,14 +31,22 @@ class Kw extends Base
             return Response::create('', 'html', 301, ['Location'=>$page['location'], 'Cache-Control'=>'no-store']);
         }
 
-        $this->load_page_cache('kw/index');
+        // 原电影词保留按路径命中的缓存。剧集、综艺、动漫须复核实际选集和线路后再取 HTML。
+        $series = in_array((int)$page['root_id'], [2,3,4], true);
+        if (!$series) {
+            $this->load_page_cache('kw/index');
+        }
         $term = $page['term'];
-        $vod = Vod::withPublicScores([$page['vod']])[0];
+        $vod = $page['vod'];
         $related = model('LongtailRecommendations')->findRelated($vod, $term);
         $data = $this->presentation($vod, $term, $page['sources'], (int)$page['root_id']);
         $data['keywordJson'] = VideoLanding::keywordJson($data);
         $fallback = model('SeoLinks')->enabled() ? [] : $model->relatedLinks($term);
-        $this->assign($data + $fallback + ['related'=>$related]);
+        $data += $fallback + ['related'=>$related];
+        if ($series) {
+            return Response::create($this->landingPage('kw/index', $data, []), 'html', 200);
+        }
+        $this->assign($data);
         return Response::create($this->label_fetch('kw/index', 0), 'html', 200);
     }
 

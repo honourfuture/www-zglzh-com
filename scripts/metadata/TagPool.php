@@ -14,6 +14,7 @@ final class TagPool
     private $map;
     private $alias;
     private $exists;
+    private const WITHDRAW = ['thin','missing_root','p1_ongoing_hold'];
     private const JSON_FIELDS = ['aliases','match_rules','seo_keywords','faq'];
     private const FIELDS = ['slug','tag_name','category_id','aliases','match_rules','seo_title','seo_keywords',
         'seo_description','intro','faq','priority','status','redirect_tag_id','active_version','valid_count',
@@ -99,14 +100,31 @@ final class TagPool
 
     private function mapping(array $page): array
     {
+        // 撤回须同时锁定活动版本和待恢复版本，避免核验后到切换指针前映射被改动。
+        $lock = $this->s->db->inTransaction() ? ' FOR UPDATE' : '';
         $stmt = $this->s->db->prepare("SELECT vod_id,root_id,type_id,hot_rank,score_rank,new_rank FROM $this->map
-            WHERE tag_id=? AND version=? ORDER BY vod_id");
+            WHERE tag_id=? AND version=? ORDER BY vod_id$lock");
         $stmt->execute([$page['tag_id'], $page['active_version']]);
         $rows = [];
         while ($row = $stmt->fetch(PDO::FETCH_NUM)) {
             $rows[] = array_map('intval', $row);
         }
         return $rows;
+    }
+
+    // 单片词可能早于标签上线。沿用同一规范化规则，不能用新标签或历史别名抢占其查询。
+    private function longtailKeys(): array
+    {
+        $db = $this->s->db;
+        $table = $this->s->vod . '_longtail';
+        $probe = $db->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');
+        $probe->execute([$table]);
+        if (!$probe->fetchColumn()) {
+            return [];
+        }
+        $lock = $db->inTransaction() ? ' FOR UPDATE' : '';
+        $words = $db->query("SELECT keyword FROM $table WHERE status=1$lock")->fetchAll(PDO::FETCH_COLUMN);
+        return array_fill_keys(array_map([MovieKeywords::class, 'key'], $words), true);
     }
 
     private static function digest(array $tag, int $status, string $reason, array $rows): string
@@ -151,6 +169,7 @@ final class TagPool
     private function plan(array $tags, array $records, array $before, int $limit, array &$report): array
     {
         $owners = $changes = [];
+        $reserved = $this->longtailKeys();
         $active = 0;
         foreach ($before as $slug=>$old) {
             $active += (int)($old['page']['status'] === '1');
@@ -168,9 +187,17 @@ final class TagPool
             if ($slug === 'mainland-ongoing-dramas') {
                 $reason = 'p1_ongoing_hold';
             }
-            foreach (array_merge([$tag['tag_name']], $tag['aliases']) as $word) {
-                if (($owners[MovieKeywords::key($word)] ?? $slug) !== $slug) {
-                    $reason = 'alias_conflict';
+            // 无效片单仍需下线，别名冲突不能遮蔽作品不足等撤回原因。
+            if (!in_array($reason, self::WITHDRAW, true)) {
+                foreach (array_merge([$tag['tag_name']], $tag['aliases']) as $word) {
+                    $key = MovieKeywords::key($word);
+                    if (isset($reserved[$key])) {
+                        $reason = 'longtail_conflict';
+                        break;
+                    }
+                    if (($owners[$key] ?? $slug) !== $slug) {
+                        $reason = 'alias_conflict';
+                    }
                 }
             }
             if (!empty($page['redirect_tag_id']) || ($page['status'] ?? '') === '2') {
@@ -184,7 +211,7 @@ final class TagPool
                 ++$this->s->reviews;
                 // 同意图也须人工审核合并。不得覆盖已有重定向、超额建页或因改稿冲突误撤旧页。
                 if (in_array($reason, ['limit','redirect_review'], true)
-                    || ($live && !in_array($reason, ['thin','missing_root','p1_ongoing_hold'], true))) {
+                    || ($live && !in_array($reason, self::WITHDRAW, true))) {
                     continue;
                 }
             }
@@ -310,6 +337,7 @@ final class TagPool
             if ($this->snapshot(true) !== $before) {
                 throw new RuntimeException('标签或别名并发变化，已停止发布');
             }
+            $reserved = $this->longtailKeys();
             foreach ($changes as $slug=>$change) {
                 $this->switchPage($change, $before[$slug]['page'] ?? [], date('Y-m-d H:i:s', $now));
             }
@@ -317,11 +345,19 @@ final class TagPool
             $audit = $s->db->prepare("INSERT INTO $s->audit
                 (batch_id,vod_id,target,before_json,after_json,evidence_json,state) VALUES (?,0,'tag_page',?,?,?,'pending')");
             foreach ($changes as $slug=>$change) {
+                foreach ($after[$slug]['words'] as $word) {
+                    if (isset($reserved[$word['word_key']])) {
+                        throw new RuntimeException('长尾词归属并发变化，已停止发布');
+                    }
+                }
                 if ($this->mapping($after[$slug]['page']) !== $change['rows']) {
                     throw new RuntimeException('新版本映射或名次不完整');
                 }
-                $audit->execute([$s->batch, Store::json($before[$slug] ?? null), Store::json($after[$slug]),
-                    Store::json(['slug'=>$slug, 'input_sha256'=>$inputHash, 'reason'=>$change['reason']])]);
+                $old = Store::json($before[$slug] ?? null);
+                $new = Store::json($after[$slug]);
+                $audit->execute([$s->batch, $old, $new,
+                    Store::json(['slug'=>$slug, 'input_sha256'=>$inputHash, 'reason'=>$change['reason'],
+                        'batch_size'=>count($changes), 'snapshot_sha256'=>hash('sha256', $old . "\n" . $new)])]);
             }
             return [];
         });
@@ -362,15 +398,44 @@ final class TagPool
         return true;
     }
 
+    private static function auditSnapshots(array $entry, int $batchSize): ?array
+    {
+        try {
+            $evidence = json_decode($entry['evidence_json'], true, 32, JSON_THROW_ON_ERROR);
+            $after = json_decode($entry['after_json'], true, 32, JSON_THROW_ON_ERROR);
+            $before = json_decode($entry['before_json'], true, 32, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            return null;
+        }
+        $slug = $evidence['slug'] ?? null;
+        if (!is_string($slug) || ($after['page']['slug'] ?? null) !== $slug
+            || ($before !== null && (!is_array($before['words'] ?? null) || !isset($before['page']['tag_id'])
+                || array_diff(self::FIELDS, array_keys($before['page']))))) {
+            return null;
+        }
+        if (array_key_exists('batch_size', $evidence) || array_key_exists('snapshot_sha256', $evidence)) {
+            $hash = hash('sha256', $entry['before_json'] . "\n" . $entry['after_json']);
+            if (($evidence['batch_size'] ?? null) !== $batchSize || ($evidence['snapshot_sha256'] ?? null) !== $hash) {
+                return null;
+            }
+        }
+        return [$slug, $before, $after];
+    }
+
     private function undo(string $batch): array
     {
         $s = $this->s;
         $where = "target='tag_page' AND vod_id=0";
-        $read = $s->db->prepare("SELECT entry_id,before_json,after_json,state FROM $s->audit
+        $read = $s->db->prepare("SELECT entry_id,before_json,after_json,evidence_json,state FROM $s->audit
             WHERE $where AND batch_id=? ORDER BY entry_id DESC" . ($s->dry ? '' : ' FOR UPDATE'));
         $read->execute([$batch]);
         $entries = $read->fetchAll();
         if (!$entries) {
+            $probe = $s->db->prepare("SELECT 1 FROM $this->page WHERE batch_id=? LIMIT 1");
+            $probe->execute([$batch]);
+            if ($probe->fetchColumn()) {
+                return $this->conflict('rollback_incomplete');
+            }
             throw new RuntimeException('未找到标签批次');
         }
         $states = array_unique(array_column($entries, 'state'));
@@ -383,17 +448,30 @@ final class TagPool
             return $this->conflict('rollback_order');
         }
         $pages = $this->snapshot(!$s->dry);
-        $owners = $restore = [];
+        $reserved = $this->longtailKeys();
+        $owners = $restore = $expected = [];
         foreach ($pages as $slug=>$snapshot) {
+            if ($snapshot['page']['batch_id'] === $batch) {
+                $expected[$slug] = true;
+            }
             foreach ($snapshot['words'] as $word) {
                 $owners[$word['word_key']] = $slug;
             }
         }
+        // 旧批次没有数量和摘要，仍可通过页面批号与审计逐一对应，禁止部分撤回。
+        if (count($expected) !== count($entries)) {
+            return $this->conflict('rollback_incomplete');
+        }
         foreach ($entries as $entry) {
-            $after = json_decode($entry['after_json'], true, 32, JSON_THROW_ON_ERROR);
-            $before = json_decode($entry['before_json'], true, 32, JSON_THROW_ON_ERROR);
+            $snapshots = self::auditSnapshots($entry, count($entries));
+            if (!$snapshots) {
+                return $this->conflict('rollback_audit');
+            }
+            [$slug, $before, $after] = $snapshots;
+            if (!isset($expected[$slug]) || isset($restore[$slug])) {
+                return $this->conflict('rollback_incomplete');
+            }
             $page = $after['page'];
-            $slug = $page['slug'];
             if (($pages[$slug] ?? null) !== $after || $page['batch_id'] !== $batch
                 || ($page['status'] === '1' && self::digest(self::editorial($page), 1, '', $this->mapping($page)) !== $page['content_hash'])) {
                 return $this->conflict('rollback_snapshot');
@@ -408,6 +486,9 @@ final class TagPool
                 return $this->conflict('rollback_ineligible');
             }
             foreach ($before['words'] as $word) {
+                if (isset($reserved[$word['word_key']])) {
+                    return $this->conflict('rollback_longtail');
+                }
                 if (($owners[$word['word_key']] ?? $slug) !== $slug) {
                     return $this->conflict('rollback_alias');
                 }

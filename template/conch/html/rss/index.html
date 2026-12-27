@@ -7,40 +7,26 @@
 		<generator>Rss Powered By {$maccms.site_url|htmlspecialchars}</generator>
 		<description>{$maccms.site_description|htmlspecialchars}</description>
 		<link>{:htmlspecialchars(mac_canonical_url(MAC_PATH))}</link>
-		{maccms:vod num="100" order="desc" by="time"}
+		{php}$feedItems = $feedItems ?? model('SeoFeed')->items('index');
+		$kwItems = $feedItems['keywords'];
+		$tagItems = $feedItems['tags'];{/php}
+		{foreach name="feedItems.catalog" item="entry"}
 		<item>
-			<title>
-				{$vo.vod_name|htmlspecialchars} {$vo.vod_remarks|htmlspecialchars}
-			</title>
-			<link>{:htmlspecialchars(mac_canonical_url(mac_url_vod_detail($vo)))}</link>
-			<guid>{:htmlspecialchars(mac_canonical_url(mac_url_vod_detail($vo)))}</guid>
-			<description>
-				{$vo.vod_content|mac_filter_html|htmlspecialchars}
-			</description>
-			<pubDate>{$vo.vod_time|date='r',###}</pubDate>
+			<title>{:htmlspecialchars($entry['title'], ENT_XML1 | ENT_QUOTES | ENT_DISALLOWED | ENT_SUBSTITUTE, 'UTF-8')}</title>
+			<link>{$entry.url|htmlspecialchars}</link>
+			<guid>{$entry.url|htmlspecialchars}</guid>
+			<description>{:htmlspecialchars($entry['description'], ENT_XML1 | ENT_QUOTES | ENT_DISALLOWED | ENT_SUBSTITUTE, 'UTF-8')}</description>
+			{notempty name="entry.updated"}<pubDate>{$entry.updated|date='r',###}</pubDate>{/notempty}
 		</item>
-		{/maccms:vod} {maccms:art num="100" order="desc" by="time"}
-		<item>
-			<title>
-				{$vo.art_name|htmlspecialchars} {$vo.art_remarks|htmlspecialchars}
-			</title>
-			<link>{:htmlspecialchars(mac_canonical_url(mac_url_art_detail($vo)))}</link>
-			<guid>{:htmlspecialchars(mac_canonical_url(mac_url_art_detail($vo)))}</guid>
-			<description>
-				{$vo.art_content|mac_filter_html|htmlspecialchars}
-			</description>
-			<pubDate>{$vo.art_time|date='r',###}</pubDate>
-		</item>
-		{/maccms:art}
-		{php}$kwItems = $kwItems ?? model('VodLongtail')->sitemap(model('SeoLinks')->enabled());{/php}
+		{/foreach}
 		{foreach name="kwItems" item="kwItem"}
 		<item>
-			<title>{:htmlspecialchars($kwItem['keyword'], ENT_QUOTES | ENT_XML1, 'UTF-8')}</title>
+			<title>{:htmlspecialchars($kwItem['keyword'], ENT_XML1 | ENT_QUOTES | ENT_DISALLOWED | ENT_SUBSTITUTE, 'UTF-8')}</title>
 			<link>{$kwItem.url|htmlspecialchars}</link>
 			<guid>{$kwItem.url|htmlspecialchars}</guid>
 		</item>
 		{/foreach}
-		{php}$tagFeedMode = 'rss'; $tagItems = $tagItems ?? (model('SeoLinks')->enabled() ? model('VodTagPage')->sitemapItems($tagFeedMode) : []);{/php}
+		{php}$tagFeedMode = 'rss';{/php}
 		{include file="rss/tag"}
 	</channel>
 </rss>

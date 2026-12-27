@@ -90,19 +90,19 @@ $visit = static function ($url) {
 $feed = static function ($name) use ($base) {
     $template = new think\Template(['view_path'=>$base]);
     $xml = file_get_contents($base . "rss/$name.html");
-    $xml = preg_replace('~\{maccms:(vod|art)\s.*?\{/maccms:\1\}~s', '', $xml);
     ob_start();
     $template->display($xml, ['maccms'=>$GLOBALS['config']['site'] + ['http_type'=>'https://']]);
     $text = ob_get_clean();
     checkKwPage(simplexml_load_string($text) !== false, "XML 解析失败 $name");
     return $text;
 };
-checkKwPage($visit($path)->getCode() === 404 && strpos($feed('index'), '/kw/') === false, '缺表降级失败');
 $vod = $db['prefix'] . 'vod';
 $terms = $vod . '_longtail';
 $schema = file_get_contents(APP_PATH . 'install/sql/install.sql');
 checkKwPage(preg_match('/CREATE TABLE .mac_vod. (\(.+?\) ENGINE=MyISAM[^;]+)/s', $schema, $m), '影片表结构变化');
 Db::execute("CREATE TEMPORARY TABLE $vod " . $m[1]);
+// 原站点已有影片表，先验证未安装长尾与标签表时的完整 XML 和旧详情行为。
+checkKwPage($visit($path)->getCode() === 404 && strpos($feed('index'), '/kw/') === false, '缺表降级失败');
 $sql = file_get_contents(ROOT_PATH . 'docs/sql/2026-12-26-movie-longtail.sql');
 Db::execute(str_replace(['CREATE TABLE','mac_vod_longtail'], ['CREATE TEMPORARY TABLE',$terms], $sql));
 foreach ([1,2,3] as $id) {
