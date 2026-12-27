@@ -48,13 +48,9 @@ $movies = [
     60=>$fixture(60,'普通海报',$year),
 ];
 $tv = ['id'=>99,'name'=>'其他剧集','first_air_date'=>"$year-01-02"];
-$empty = false;
-$interrupted = false;
+$responses = [];
 $images = $imageRequests = $created = [];
-$fetch = function (array $options) use (&$movies,&$empty,&$interrupted,$tv,&$images,&$imageRequests) {
-    if ($interrupted) {
-        return [401, 'unauthorized', 0, 0];
-    }
+$fetch = function (array $options) use (&$movies,&$responses,$tv,&$images,&$imageRequests) {
     $url = $options[CURLOPT_URL];
     if (preg_match('~^https://image\.tmdb\.org/t/p/w1280/([\w-]+\.png)$~D', $url, $match)) {
         $imageRequests[] = $match[1];
@@ -65,6 +61,9 @@ $fetch = function (array $options) use (&$movies,&$empty,&$interrupted,$tv,&$ima
         && !isset($query['api_key']) && in_array('Authorization: Bearer sample-bearer', $options[CURLOPT_HTTPHEADER])
         && $options[CURLOPT_PROXY] === 'socks5://127.0.0.1:1080' && $options[CURLOPT_IPRESOLVE] === CURL_IPRESOLVE_V4, '鉴权或代理参数错误');
     $path = substr(parse_url($url, PHP_URL_PATH), 2);
+    if (isset($responses[$path])) {
+        return $responses[$path];
+    }
     if ($path === '/search/movie') {
         $data = ['results'=>array_values(array_filter($movies, function ($item) use ($query) {
             return $item['title'] === $query['query'];
@@ -73,7 +72,7 @@ $fetch = function (array $options) use (&$movies,&$empty,&$interrupted,$tv,&$ima
         verifyMetadata($query['append_to_response'] === 'credits', '缺演职员');
         $data = $movies[$m[1]];
     } elseif (in_array($path, ['/trending/movie/week','/movie/popular'])) {
-        $data = ['results'=>$empty ? [] : [$movies[10],$movies[30],$movies[60]]];
+        $data = ['results'=>[$movies[10],$movies[30],$movies[60]]];
     } elseif (in_array($path, ['/trending/tv/week','/tv/popular'])) {
         $data = ['results'=>[$tv]];
     } else {
@@ -208,17 +207,60 @@ try {
     $pdo->prepare("UPDATE $vod SET vod_level=0,vod_pic=? WHERE vod_id=10")->execute([$pic]);
     $movies = $original;
     verifyMetadata($rows() === $start, '保留和清空轮播后未正确回滚');
+
+    // 只破坏详情，保留能正常匹配的搜索结果。首条是推荐片，随后按 vod_time、vod_id 倒序。
+    $responses = [
+        '/movie/20'=>[200, Store::json(['title'=>'<b></b>', 'original_title'=>' '] + $movies[20]), 0, 0],
+        '/movie/60'=>[200, Store::json(['credits'=>['crew'=>[]]] + $movies[60]), 0, 0],
+    ];
+    $partial = $run(false, '--scope=all', '--limit=2');
+    $batch = $partial['batch_id'];
+    $base = dirname(glob("$dir/*/$batch.state.json")[0]) . DIRECTORY_SEPARATOR . $batch;
+    $state = file_get_contents("$base.state.json");
+    $report = file_get_contents("$base.review.jsonl");
+    $reviews = array_map(function ($line) {
+        return json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+    }, explode("\n", trim($report)));
+    verifyMetadata(json_decode($state, true, 512, JSON_THROW_ON_ERROR)['position'] === 2
+        && array_column($reviews, 'vod_id') === [20,60]
+        && array_column($reviews, 'reason') === ['incomplete_upstream','incomplete_upstream']
+        && !$partial['changes'] && $rows() === $start && !$pdo->query("SELECT COUNT(*) FROM $signal")->fetchColumn(),
+        '残缺详情应逐条待审并保存断点，不能写入元数据或评分');
+    // 反复续跑同一条。Retry-After 超过上限，直接验证失败路径，无需实际等待退避。
+    foreach ([
+        ['/movie/50', [0, false, 121, 28], 'cURL 28'],
+        ['/movie/50', [200, '{"id":50}', 0, 28], 'cURL 28'],
+        ['/search/movie', [401, '', 0, 0], 'HTTP 401'],
+        ['/movie/50', [429, '', 121, 0], 'HTTP 429'],
+        ['/movie/50', [503, '', 121, 0], 'HTTP 503'],
+        ['/search/movie', [200, '{"page":1}', 0, 0], 'TMDB'],
+        ['/search/movie', [200, '{"results":{}}', 0, 0], 'TMDB'],
+        ['/search/movie', [200, '{"results":"invalid"}', 0, 0], 'TMDB'],
+        ['/movie/50', [200, '{}', 0, 0], 'TMDB'],
+        ['/movie/50', [200, '{"id":50,"credits":{"success":false}}', 0, 0], 'TMDB'],
+        ['/movie/50', [200, '{"id":50,"credits":{"cast":"invalid"}}', 0, 0], 'TMDB'],
+        ['/movie/50', [200, '{"id":50,"credits":{"cast":{}}}', 0, 0], 'TMDB'],
+        ['/movie/50', [200, Store::json($movies[20]), 0, 0], 'TMDB'],
+    ] as [$path, $response, $expected]) {
+        $responses = [$path=>$response];
+        try {
+            $run(false, "--resume=$batch", '--limit=1');
+            throw new RuntimeException('模拟上游故障未中止');
+        } catch (RuntimeException $e) {
+            verifyMetadata(stripos($e->getMessage(), $expected) !== false, "$path 未上报 $expected");
+        }
+        verifyMetadata(file_get_contents("$base.state.json") === $state && file_get_contents("$base.review.jsonl") === $report
+            && $rows() === $start, "$path 故障时误推进断点、追加待审或写库");
+    }
+    $responses = [];
+    $recovered = $run(false, "--resume=$batch", '--limit=1');
+    verifyMetadata($recovered['position'] === 3 && $rows()[50]['vod_year'] == 2012
+        && file_get_contents("$base.review.jsonl") === $report, '恢复后未从原断点校对下一条');
+    $run(false, "--rollback=$batch");
+
     $first = $run(false, '--scope=all', '--limit', '1');
     $meta = $first['batch_id'];
     verifyMetadata($rows()[20]['vod_score'] == 8.5, '未优先修复推荐片/豆瓣分');
-    $interrupted = true;
-    try {
-        $run(false, "--resume=$meta");
-        throw new RuntimeException('模拟认证失败未中止');
-    } catch (RuntimeException $e) {
-        verifyMetadata(strpos($e->getMessage(), 'HTTP 401') !== false, '认证错误未上报');
-    }
-    $interrupted = false;
     $rest = $run(false, "--resume=$meta", '--limit=100');
     $corrected = $rows();
     verifyMetadata($rest['position'] === 6 && $rest['reviews'] === 1 && $corrected[40] === $start[40], '断点或同名歧义处理失败');
@@ -240,13 +282,24 @@ try {
         }
     }
     verifyMetadata($run(true)['changes'] === 0, '热榜重跑不幂等');
-    $empty = true;
-    try {
-        $run(true);
-        throw new RuntimeException('空榜不应成功');
-    } catch (RuntimeException $e) {
-        verifyMetadata(strpos($e->getMessage(), '榜单为空') !== false && $rows() === $hot, '空榜保护失败');
+    $signals = $pdo->query("SELECT * FROM $signal ORDER BY signal_vod_id")->fetchAll();
+    foreach ([
+        ['/trending/movie/week', ['results'=>[]], '榜单为空'],
+        ['/trending/movie/week', ['results'=>[$movies[10], ['id'=>0,'title'=>'残缺项']]], '作品标识或片名'],
+        ['/movie/10', ['title'=>'','original_title'=>'测试新片'] + $movies[10], '作品标识或片名'],
+        ['/movie/10', ['credits'=>[]] + $movies[10], '演职员数据缺失'],
+    ] as [$path, $payload, $expected]) {
+        $responses = [$path=>[200, Store::json($payload), 0, 0]];
+        try {
+            $run(true);
+            throw new RuntimeException('异常榜单不应成功');
+        } catch (RuntimeException $e) {
+            verifyMetadata(strpos($e->getMessage(), $expected) !== false && $rows() === $hot
+                && $pdo->query("SELECT * FROM $signal ORDER BY signal_vod_id")->fetchAll() === $signals,
+                "$path 未保留原有榜单和推荐");
+        }
     }
+    $responses = [];
     putenv('TMDB_READ_ACCESS_TOKEN');
     putenv('TMDB_API_KEY');
     $undo = '--rollback=' . $rank['batch_id'];
@@ -280,7 +333,7 @@ try {
     $client = new Api(1, function ($options) {
         verifyMetadata(strpos($options[CURLOPT_URL], 'api_key=sample-key') !== false && count($options[CURLOPT_HTTPHEADER]) === 1
             && $options[CURLOPT_IPRESOLVE] === CURL_IPRESOLVE_WHATEVER && $options[CURLOPT_PROXY] === 'http://127.0.0.1:3128', '密钥回退或代理错误');
-        return [200,'{}',0,0];
+        return [200,'{"id":10,"title":"测试新片"}',0,0];
     });
     $client->request('/movie/10');
     $store = new Store(require "$root/application/database.php", false, 'test-guard');

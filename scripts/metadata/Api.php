@@ -15,7 +15,7 @@ final class Api
     private $rate;
     private $transport;
 
-    public function __construct(float $rate, callable $transport = null)
+    public function __construct(float $rate, ?callable $transport = null)
     {
         $this->transport = $transport;
         $this->rate = $rate;
@@ -160,13 +160,26 @@ final class Api
         ];
         for ($attempt = 0; $attempt < 4; ++$attempt) {
             [$status, $body, $retry, $errno] = $this->send($source, $options);
-            if ($status === 200) {
+            if ($status === 200 && !$errno) {
                 $json = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+                if ($source === 'tmdb') {
+                    // 空响应不能与下方允许的详情 404 混淆。
+                    if ($json === []) {
+                        throw new RuntimeException("TMDB $path 响应为空");
+                    }
+                    // 关联解码会把 {} 和 [] 都转成 []，仅在空列表时复核原始类型。
+                    if (($json['results'] ?? null) === [] || ($json['credits']['cast'] ?? null) === []) {
+                        $object = json_decode($body, false, 512, JSON_THROW_ON_ERROR);
+                        if (is_object($object->results ?? null) || is_object($object->credits->cast ?? null)) {
+                            throw new RuntimeException("TMDB $path 列表格式异常");
+                        }
+                    }
+                }
                 if (is_array($json) && ($json['success'] ?? true) !== false) {
                     return $json;
                 }
             }
-            if ($status === 404 && ($source === 'douban' && strpos($path, '/subject/') === 0
+            if ($status === 404 && !$errno && ($source === 'douban' && strpos($path, '/subject/') === 0
                 || preg_match('~^/(movie|tv)/\d+(/season/\d+)?$~', $path))) {
                 return [];
             }

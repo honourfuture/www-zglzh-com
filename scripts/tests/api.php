@@ -86,11 +86,11 @@ $now = microtime(true);
 $client->request('/subject/88388', [], 'douban');
 verifyApi(microtime(true) - $now >= 1, '豆瓣两次请求应至少相隔两秒');
 
-foreach ([401,403,429,500] as $status) {
+foreach ([0,401,403,429,500] as $status) {
     $attempts = 0;
     $fail = new Api(2, function () use (&$attempts,$status) {
         ++$attempts;
-        return [$status, 'sample-tmdb', 0, 0];
+        return [$status, 'sample-tmdb', 0, $status ? 0 : 28];
     });
     try {
         $fail->request('/movie/123');
@@ -101,6 +101,50 @@ foreach ([401,403,429,500] as $status) {
     }
 }
 putenv('DOUBAN_BASE_URL');
+
+// 本地片名只命中原名。搜索和详情均缺译名，坏候选不得进入比对或请求详情。
+foreach (['movie'=>['title','release_date','电影','测试影片'], 'tv'=>['name','first_air_date','欧美剧','暗线谜影']]
+    as $kind => [$title, $date, $type, $name]) {
+    $local = ['vod_name'=>$name, 'vod_year'=>'2025', 'type_name'=>$type, 'vod_douban_id'=>0,
+        'vod_actor'=>'Clara Dessau,玛丽亚·科尔森,阿富辛·菲劳齐'];
+    $valid = ['id'=>12, $title=>'<i>&nbsp;</i>', "original_$title"=>$name, $date=>'2025-01-01'];
+    $results = [
+        ['id'=>0, $title=>$name], ['id'=>-1, $title=>$name], ['id'=>'12bad', $title=>$name],
+        ['id'=>13, $title=>' ', "original_$title"=>'<br>'], $valid, [$title=>$name], null,
+    ];
+    $requests = [];
+    $search = new Catalog(new Api(2, function ($options) use (&$requests, $kind, $results, $valid) {
+        $path = parse_url($options[CURLOPT_URL], PHP_URL_PATH);
+        $requests[] = $path;
+        $data = $path === "/3/search/$kind" ? ['results'=>$results]
+            : $valid + ['credits'=>['cast'=>[['name'=>'Clara Dessau']]]];
+        return [200, Store::json($data), 0, 0];
+    }));
+    [$match] = $search->lookup($local);
+    verifyApi($requests === ["/3/search/$kind", "/3/$kind/12"] && count($match['alternatives']) === 1
+        && $match['candidate']['id'] === 12 && $match['candidate']['title'] === $name
+        && $match['candidate']['original_title'] === $name, "$kind 残缺候选过滤或原名回退失败");
+}
+
+// 允许空搜索和明确的详情 404。指定季缺演职员时不能沿用整剧资料。
+$series = ['id'=>12, 'name'=>'春天的故事', 'first_air_date'=>'2001-05-06', 'credits'=>['cast'=>[]]];
+foreach ([
+    [[], 200, 'no_candidates'],
+    [[$series], 404, 'missing_details'],
+    [[$series], 200, 'incomplete_upstream'],
+] as [$results, $status, $reason]) {
+    $search = new Catalog(new Api(2, function ($options) use ($results, $status, $series) {
+        switch (parse_url($options[CURLOPT_URL], PHP_URL_PATH)) {
+            case '/3/search/tv': return [200, Store::json(['results'=>$results]), 0, 0];
+            case '/3/tv/12': return [$status, Store::json($series), 0, 0];
+            case '/3/tv/12/season/2': return [200, '{"season_number":2,"air_date":"2005-01-01"}', 0, 0];
+            default: throw new \RuntimeException('意外的剧集请求');
+        }
+    }));
+    [$match] = $search->lookup($vod);
+    verifyApi(!$match['candidate'] && $match['reason'] === $reason, "剧集待审原因错误 $reason");
+}
+
 $details = [];
 $catalog = new Catalog(new Api(2, function ($options) use (&$details) {
     $path = parse_url($options[CURLOPT_URL], PHP_URL_PATH);

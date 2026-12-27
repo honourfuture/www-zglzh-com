@@ -3,6 +3,9 @@ namespace Zglzh\Metadata;
 
 use RuntimeException;
 
+// 仅表示单条作品缺少必要字段，不包括请求失败、响应结构错误或详情 ID 不符。
+final class IncompleteTmdbItem extends RuntimeException {}
+
 final class Catalog
 {
     private $api;
@@ -35,9 +38,34 @@ final class Catalog
         return array_values(array_unique(array_filter(array_map([self::class, 'text'], array_column($cast, $key)))));
     }
 
-    private static function normalize(array $data, string $kind): array
+    private static function positiveInt($value): int
+    {
+        if (!is_int($value) && !is_string($value)) {
+            return 0;
+        }
+        $id = (int)$value;
+        return $id > 0 && (string)$id === (string)$value ? $id : 0;
+    }
+
+    private static function title($value): string
+    {
+        $title = is_string($value) ? self::text($value) : '';
+        return preg_match('/\S/u', $title) ? $title : '';
+    }
+
+    private static function normalize(array $data, string $kind, bool $allowOriginal = false): array
     {
         $tv = $kind === 'tv';
+        $id = self::positiveInt($data['id'] ?? null);
+        $key = $tv ? 'name' : 'title';
+        $title = self::title($data[$key] ?? '');
+        $original = self::title($data["original_$key"] ?? '');
+        if ($allowOriginal && $title === '') {
+            $title = $original;
+        }
+        if (!$id || $title === '') {
+            throw new IncompleteTmdbItem('TMDB 返回不完整的作品标识或片名');
+        }
         $cast = $data['credits']['cast'] ?? [];
         $directors = array_filter($data['credits']['crew'] ?? [], function ($row) {
             return ($row['job'] ?? '') === 'Director';
@@ -45,10 +73,9 @@ final class Catalog
         $lang = $data['original_language'] ?? '';
         $areas = $data['origin_country'] ?? array_column($data['production_countries'] ?? [], 'iso_3166_1');
         $actors = self::names($cast, 'name');
-        $result = [
-            'source'=>'tmdb', 'id'=>(int)($data['id'] ?? 0), 'media_type'=>$kind,
-            'title'=>self::text($data[$tv ? 'name' : 'title'] ?? ''),
-            'original_title'=>self::text($data[$tv ? 'original_name' : 'original_title'] ?? ''),
+        return [
+            'source'=>'tmdb', 'id'=>$id, 'media_type'=>$kind,
+            'title'=>$title, 'original_title'=>$original,
             'year'=>(int)substr($data[$tv ? 'first_air_date' : 'release_date'] ?? '', 0, 4),
             'actors'=>array_unique(array_merge($actors, self::names($cast, 'original_name'))),
             'cast'=>array_slice($actors, 0, 12), 'directors'=>self::names($directors, 'name'),
@@ -60,10 +87,6 @@ final class Catalog
             'area'=>self::REGIONS[$areas[0] ?? ''] ?? '',
             'chinese'=>in_array($lang, ['zh','cn'], true) || array_intersect($areas, ['CN','HK','TW']),
         ];
-        if (!$result['id'] || !$result['title']) {
-            throw new RuntimeException('TMDB 返回不完整的作品标识或片名');
-        }
-        return $result;
     }
 
     // 仅用于相同类型、相同 TMDB ID 的列表与详情。分数和票数必须来自同一次响应。
@@ -80,7 +103,24 @@ final class Catalog
         return $item;
     }
 
-    public function detail(array $item, int $season = 0): array
+    private static function isList($value): bool
+    {
+        return is_array($value) && array_values($value) === $value;
+    }
+
+    private static function requireCast(array $data): void
+    {
+        $credits = $data['credits'] ?? [];
+        if (!is_array($credits) || ($credits['success'] ?? true) === false || !self::isList($credits['cast'] ?? [])) {
+            throw new RuntimeException('TMDB 详情演职员格式异常');
+        }
+        // 空演员列表有效，缺少字段时不能用搜索结果代替详情写库。
+        if (!isset($credits['cast'])) {
+            throw new IncompleteTmdbItem('TMDB 详情演职员数据缺失');
+        }
+    }
+
+    public function detail(array $item, int $season = 0, bool $allowOriginal = false): array
     {
         if ($item['source'] === 'douban') {
             return $item;
@@ -91,13 +131,18 @@ final class Catalog
         if (!$data) {
             return [];
         }
-        if (($data['id'] ?? 0) != $item['id'] || !isset($data['credits']['cast'])) {
-            throw new RuntimeException('TMDB 详情 ID 不符或演职员数据缺失');
+        if (self::positiveInt($data['id'] ?? null) !== (int)$item['id']) {
+            throw new RuntimeException('TMDB 详情 ID 不符');
         }
-        $result = self::withFallback(self::normalize($data, $kind), $item);
+        self::requireCast($data);
+        $result = self::withFallback(self::normalize($data, $kind, $allowOriginal), $item);
         if ($kind === 'tv' && $season > 0) {
             $part = $this->api->request("$path/season/$season", ['append_to_response'=>'credits']);
-            if (($part['season_number'] ?? 0) == $season) {
+            if ($part) {
+                if (self::positiveInt($part['season_number'] ?? null) !== $season) {
+                    throw new RuntimeException('TMDB 详情季号不符');
+                }
+                self::requireCast($part);
                 // 季资料不可沿用整部剧的首播年、简介或评分。
                 $result = self::normalize([
                     'id'=>$item['id'], 'name'=>$result['title'], 'original_name'=>$result['original_title'],
@@ -110,16 +155,24 @@ final class Catalog
         return $result;
     }
 
-    private function listing(string $path, string $kind, array $params): array
+    private function listing(string $path, string $kind, array $params, bool $search = false): array
     {
         $rows = $this->api->request($path, $params);
-        if (!isset($rows['results']) || !is_array($rows['results'])) {
+        if (!self::isList($rows['results'] ?? null)) {
             throw new RuntimeException("TMDB $path 列表格式异常");
         }
         $list = [];
         foreach ($rows['results'] as $row) {
-            if (empty($row['adult'])) {
-                $list[] = self::normalize($row, $kind);
+            if (!empty($row['adult'])) {
+                continue;
+            }
+            try {
+                $list[] = self::normalize(is_array($row) ? $row : [], $kind, $search);
+            } catch (IncompleteTmdbItem $e) {
+                // 热榜跳过条目会改变其余作品的名次，必须保留旧榜。
+                if (!$search) {
+                    throw $e;
+                }
             }
         }
         return [$list, (int)($rows['total_pages'] ?? 1)];
@@ -157,7 +210,7 @@ final class Catalog
         $media = Matcher::mediaType($vod);
         $candidates = [];
         foreach ($media ? [$media] : ['movie','tv'] as $kind) {
-            [$list, $pages] = $this->listing("/search/$kind", $kind, ['query'=>$name, 'include_adult'=>'false']);
+            [$list, $pages] = $this->listing("/search/$kind", $kind, ['query'=>$name, 'include_adult'=>'false'], true);
             if ($pages > 1) {
                 // 首屏不能排除未取回的同名版本。
                 $match = Matcher::match($vod, $list);
@@ -171,13 +224,19 @@ final class Catalog
                     $candidates[] = $item;
                     continue;
                 }
-                $detail = $this->detail($item, $season);
-                if (!$detail) {
-                    $probe['candidate'] = null;
+                try {
+                    $detail = $this->detail($item, $season, true);
+                    if ($detail) {
+                        $candidates[] = $detail;
+                        continue;
+                    }
                     $probe['reason'] = 'missing_details';
-                    return [$probe, $db];
+                } catch (IncompleteTmdbItem $e) {
+                    $probe['reason'] = 'incomplete_upstream';
                 }
-                $candidates[] = $detail;
+                // 缺少关键证据时，不能改用同名的其他版本或豆瓣候选。
+                $probe['candidate'] = null;
+                return [$probe, $db];
             }
         }
         $match = Matcher::match($vod, $candidates);

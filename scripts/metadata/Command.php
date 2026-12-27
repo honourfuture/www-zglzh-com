@@ -48,7 +48,7 @@ final class Command
         return $options;
     }
 
-    public static function run(array $argv, bool $charts, callable $transport = null): array
+    public static function run(array $argv, bool $charts, ?callable $transport = null): array
     {
         $options = self::options(array_slice($argv, 1), $charts);
         $api = isset($options['rollback']) || isset($options['cleanup-only']) ? null
