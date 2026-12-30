@@ -72,8 +72,24 @@ class SeoFeed extends Base
         } elseif (!empty($GLOBALS['config']['user']['status'])) {
             $where[($GLOBALS['config']['user']['art_points_type'] ?? 0) == 1 ? 'art_points' : 'art_points_detail'] = 0;
         }
-        return Db::name(ucfirst($kind))->field('type_id,' . $kind . '_' . implode(',' . $kind . '_', $fields))
-            ->where($where)->whereIn('type_id', $ids)->order($kind . '_time DESC,' . $kind . '_id DESC')->limit(100)->select();
+        // 排序只投影主键，避免将正文或整串播放地址写入排序临时表。
+        $key = $kind . '_id';
+        $latest = Db::name(ucfirst($kind))->where($where)->whereIn('type_id', $ids)
+            ->order($kind . '_time DESC,' . $key . ' DESC')->limit(100)->column($key);
+        if (!$latest) {
+            return [];
+        }
+        // 两次查询之间可能下架或变更分类。回表复核权限，按第一次查询顺序出站。
+        $rows = Db::name(ucfirst($kind))->field('type_id,' . $kind . '_' . implode(',' . $kind . '_', $fields))
+            ->where($where)->whereIn('type_id', $ids)->whereIn($key, $latest)->select();
+        $byId = array_column($rows, null, $key);
+        $ordered = [];
+        foreach ($latest as $id) {
+            if (isset($byId[$id])) {
+                $ordered[] = $byId[$id];
+            }
+        }
+        return $ordered;
     }
 
     // 站内播放器使用 player_loc。无可用线路时保留公开详情，禁止把实际播放串传给模板。

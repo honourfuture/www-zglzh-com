@@ -16,7 +16,7 @@
 <link>http://{$maccms.site_url}{:mac_url_vod_detail($vo)}</link>
 <author>{$vo.vod_actor|htmlspecialchars}</author>
 <pubDate>{$vo.vod_time|date='Y-m-d H:i:s',###}</pubDate>
-<description><![CDATA["{$vo.vod_content|strip_tags|mac_substring=50}"]]></description>
+<description><![CDATA["{$vo.vod_blurb|strip_tags|mac_substring=50}"]]></description>
 </item>
 {/maccms:vod}
 </channel>

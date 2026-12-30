@@ -65,6 +65,9 @@ Db::execute("CREATE TEMPORARY TABLE $vod (vod_id INT PRIMARY KEY, vod_name VARCH
     type_id_1 INT, vod_en VARCHAR(50), vod_time INT, vod_pic VARCHAR(50), vod_sub VARCHAR(50), vod_actor VARCHAR(50),
     vod_serial INT, vod_total INT, vod_remarks VARCHAR(50), vod_year INT, vod_area VARCHAR(50), vod_class VARCHAR(50),
     vod_blurb VARCHAR(50), vod_hits INT, vod_hits_week INT, vod_hits_month INT, vod_time_hits INT,
+    group_id INT, vod_pic_thumb VARCHAR(50), vod_pic_slide VARCHAR(50), vod_director VARCHAR(50), vod_lang VARCHAR(50),
+    vod_time_add INT, vod_duration INT, vod_version VARCHAR(20), vod_state VARCHAR(20), vod_level INT, vod_isend INT,
+    vod_color VARCHAR(20), vod_pubdate VARCHAR(20), vod_hits_day INT, vod_douban_id INT,
     vod_score_num INT DEFAULT 50, vod_score_all INT DEFAULT 150)");
 Db::execute("INSERT INTO $vod(vod_id, vod_name, vod_douban_score, vod_score, vod_hits, vod_hits_week, vod_hits_month, vod_time_hits)
     VALUES (1, '东北一家人', 8.5, 3.0, 60, 12, 19, UNIX_TIMESTAMP()),

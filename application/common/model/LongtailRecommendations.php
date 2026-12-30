@@ -65,26 +65,35 @@ class LongtailRecommendations extends Base
             }
             $ids = array_merge($ids, $query->limit(48)->column('vod_id'));
         }
-        $query = Db::name('Vod')->alias('v')->field('v.vod_id,v.vod_en,v.vod_time,v.type_id,v.vod_name,v.vod_pic,'
-            . 'v.vod_year,v.vod_class,v.vod_area,v.vod_actor,v.vod_director,v.vod_remarks,v.vod_state,v.vod_douban_score,'
-            . 'v.vod_status,v.vod_points,v.vod_points_play,v.vod_pubdate');
-        if (Vod::hasSignals()) {
+        $signals = Vod::hasSignals();
+        if ($signals) {
             foreach (['rank_week', 'rank_popular'] as $field) {
                 $ids = array_merge($ids, Db::name('VodSignal')->where($field, '>', 0)
                     ->order($field, 'desc')->limit(48)->column('signal_vod_id'));
             }
-            $query->join('__VOD_SIGNAL__ s', 's.signal_vod_id=v.vod_id', 'LEFT')
-                ->field('s.tmdb_score,s.rank_week,s.rank_popular');
         }
         $ids = array_diff(array_unique($ids), [$exclude]);
         if (!$ids) {
             return [];
         }
-        return Vod::withPublicScores($query->where('v.vod_id', 'in', $ids)->where('v.type_id', 'in', $types)
-            ->where('v.vod_status', 1)->where('v.vod_lock', 0)->where('v.vod_copyright', 0)
-            ->where('v.vod_points', 0)->where('v.vod_points_play', 0)
-            ->where('v.vod_jumpurl', '')->where('v.vod_pwd', '')->where('v.vod_pwd_play', '')
-            ->where('v.vod_play_from', '<>', '')->where('v.vod_play_url', '<>', '')->select());
+        // 最多 8 路各 48 条。按主键分批取窄行，合并后统一评分，避免遗漏后几路的高分候选。
+        $rows = [];
+        foreach (array_chunk($ids, 100) as $batch) {
+            $query = Db::name('Vod')->alias('v')->field('v.vod_id,v.vod_en,v.vod_time,v.type_id,v.vod_name,v.vod_pic,'
+                . 'v.vod_year,v.vod_class,v.vod_area,v.vod_actor,v.vod_director,v.vod_remarks,v.vod_state,v.vod_douban_score,'
+                . 'v.vod_status,v.vod_points,v.vod_points_play,v.vod_pubdate')
+                ->where('v.type_id', 'in', $types)
+                ->where('v.vod_status', 1)->where('v.vod_lock', 0)->where('v.vod_copyright', 0)
+                ->where('v.vod_points', 0)->where('v.vod_points_play', 0)
+                ->where('v.vod_jumpurl', '')->where('v.vod_pwd', '')->where('v.vod_pwd_play', '')
+                ->where('v.vod_play_from', '<>', '')->where('v.vod_play_url', '<>', '');
+            if ($signals) {
+                $query->join('__VOD_SIGNAL__ s', 's.signal_vod_id=v.vod_id', 'LEFT')
+                    ->field('s.tmdb_score,s.rank_week,s.rank_popular');
+            }
+            $rows = array_merge($rows, $query->where('v.vod_id', 'in', $batch)->select());
+        }
+        return Vod::withPublicScores($rows);
     }
 
     public function findRelated(array $vod, array $term): array

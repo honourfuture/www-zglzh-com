@@ -119,4 +119,18 @@ $queries = Db::$queryTimes - $before;
 checkRecommendations(count($rows) === 12 && count(array_unique(array_column($rows, 'vod_name'))) === 12
     && $queries <= 9, '上限、同名去重或批量读取错误');
 checkRecommendations($rows === $recommend('影片1剧情简介') && $rows !== $recommend('影片1剧情介绍'), '同一词条排序应稳定，不同词条同分顺序应错开');
-echo 'Longtail recommendations OK (' . ($signals ? 'signals' : 'without signals') . ", $queries queries)\n";
+
+// 三路互不重叠的候选先填满第一批。最后一路只命中一位同演员作品，必须参与全局排序。
+foreach (range(100, 147) as $id) {
+    $add($id, ['vod_year'=>'1937']);
+    $add($id + 100, ['vod_area'=>'测试地区']);
+    $add($id + 200, ['vod_class'=>'测试类型']);
+}
+$add(400, ['vod_actor'=>'测试主演']);
+$expanded = ['vod_year'=>'1937', 'vod_area'=>'测试地区', 'vod_class'=>'测试类型', 'vod_actor'=>'测试主演'] + $main;
+$before = Db::$queryTimes;
+$rows = model('LongtailRecommendations')->findRelated($expanded, ['keyword'=>'影片1演员表','intent'=>'info']);
+$batched = Db::$queryTimes - $before;
+checkRecommendations($batched === $queries + 1 && count($rows) === 12 && $rows[0]['vod_id'] == 400,
+    '候选回表应拆为两批，保留最后一批的高分作品');
+echo 'Longtail recommendations OK (' . ($signals ? 'signals' : 'without signals') . ", $queries/$batched queries)\n";

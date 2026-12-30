@@ -105,6 +105,9 @@ foreach (['index','baidu','google'] as $name) {
     $expected = array_merge($paths, ['/show/1.html','/show/2.html','/show/3.html','/show/4.html','/show/5.html',
         '/show/6.html','/show/482.html','/artdetail-42.html'], $rss ? [] : ['/kw/','/tag/']);
     webCheck(!array_diff($expected, array_keys($seen)) && count($seen) === count($expected), "$name 链接范围错误 " . implode(',', array_keys($seen)));
+    $moviePaths = array_values(preg_grep('~^/show/~', array_keys($seen)));
+    webCheck($moviePaths === ['/show/1.html','/show/482.html','/show/6.html','/show/5.html','/show/4.html','/show/3.html','/show/2.html'],
+        "$name 回表未保留更新时间降序、相同时间主键降序");
     if ($rss) {
         $titles = $descriptions = [];
         foreach ($doc->channel->item as $item) {

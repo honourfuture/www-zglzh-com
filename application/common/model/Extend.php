@@ -1,29 +1,37 @@
 <?php
 namespace app\common\model;
 use think\Db;
-use think\Cache;
 
 class Extend extends Base {
 
 
+    public function vodToday()
+    {
+        $today = strtotime('today');
+        return VodListCache::remember('stats:vodToday:' . $today, 120, static function () use ($today) {
+            return (int)Db::name('Vod')->where('vod_status', 1)->where('vod_time', '>=', $today)->count();
+        });
+    }
+
     public function dataCount()
     {
-        $key = $GLOBALS['config']['app']['cache_flag']. '_'.'data_count';
-        $data = Cache::get($key);
-        if(empty($data)){
-            $totay = strtotime(date('Y-m-d'));
+        $today = strtotime('today');
+        $ttl = (int)($GLOBALS['config']['app']['cache_time'] ?? 0);
+        return VodListCache::remember('stats:all:' . $today, $ttl > 0 ? $ttl : 3600, static function () use ($today) {
+            $data = ['vod_all' => 0, 'vod_today' => 0, 'art_all' => 0, 'art_today' => 0];
+            $list = [];
 
             //视频
             $where = [];
             $where['vod_status'] = ['eq',1];
-            $tmp = model('Vod')->field('type_id_1,type_id,count(vod_id) as cc')->where($where)->group('type_id_1,type_id')->select();
+            $tmp = model('Vod')->field('type_id_1,type_id,count(*) as cc')->where($where)->group('type_id,type_id_1')->select();
             foreach($tmp as $k=>$v){
                 $data['vod_all'] += intval($v['cc']);
                 $list['type_all_'.$v['type_id']] = $v->toArray();
             }
 
-            $where['vod_time'] = ['egt',$totay];
-            $tmp = model('Vod')->field('type_id_1,type_id,count(vod_id) as cc')->where($where)->group('type_id_1,type_id')->select();
+            $where['vod_time'] = ['egt',$today];
+            $tmp = model('Vod')->field('type_id_1,type_id,count(*) as cc')->where($where)->group('type_id,type_id_1')->select();
             foreach($tmp as $k=>$v){
                 $data['vod_today'] += intval($v['cc']);
                 $list['type_today_'.$v['type_id']] = $v->toArray();
@@ -38,7 +46,7 @@ class Extend extends Base {
                 $data['art_all'] += intval($v['cc']);
                 $list['type_all_'.$v['type_id']] = $v->toArray();
             }
-            $where['art_time'] = ['egt',$totay];
+            $where['art_time'] = ['egt',$today];
             $tmp = model('Art')->field('type_id_1,type_id,count(art_id) as cc')->where($where)->group('type_id_1,type_id')->select();
             foreach($tmp as $k=>$v){
                 $data['art_today'] += intval($v['cc']);
@@ -48,13 +56,15 @@ class Extend extends Base {
 
             //分类
             foreach($list as $k=>$v) {
-                $data[$k]=$v['cc'];
+                $data[$k] = ($data[$k] ?? 0) + $v['cc'];
 
                 if(strpos($k,'type_all')!==false){
-                    $data['type_all_' . $v['type_id_1']] += $v['cc'];
+                    $parent = 'type_all_' . $v['type_id_1'];
+                    $data[$parent] = ($data[$parent] ?? 0) + $v['cc'];
                 }
                 if(strpos($k,'type_today')!==false){
-                    $data['type_today_' . $v['type_id_1']] += $v['cc'];
+                    $parent = 'type_today_' . $v['type_id_1'];
+                    $data[$parent] = ($data[$parent] ?? 0) + $v['cc'];
                 }
             }
 
@@ -63,7 +73,7 @@ class Extend extends Base {
             $where['topic_status'] = ['eq',1];
             $tmp = model('Topic')->where($where)->count();
             $data['topic_all'] = $tmp;
-            $where['topic_time'] = ['egt',$totay];
+            $where['topic_time'] = ['egt',$today];
             $tmp = model('Topic')->where($where)->count();
             $data['topic_today'] = $tmp;
             $data['tpoic_min'] = model('Topic')->min('topic_id');
@@ -74,7 +84,7 @@ class Extend extends Base {
             $where['actor_status'] = ['eq',1];
             $tmp = model('Actor')->where($where)->count();
             $data['actor_all'] = $tmp;
-            $where['actor_time'] = ['egt',$totay];
+            $where['actor_time'] = ['egt',$today];
             $tmp = model('Actor')->where($where)->count();
             $data['actor_today'] = $tmp;
             $data['actor_min'] = model('Actor')->min('actor_id');
@@ -84,7 +94,7 @@ class Extend extends Base {
             $where['role_status'] = ['eq',1];
             $tmp = model('Role')->where($where)->count();
             $data['role_all'] = $tmp;
-            $where['role_time'] = ['egt',$totay];
+            $where['role_time'] = ['egt',$today];
             $tmp = model('Role')->where($where)->count();
             $data['role_today'] = $tmp;
             $data['role_min'] = model('Role')->min('role_id');
@@ -94,14 +104,13 @@ class Extend extends Base {
             $where['website_status'] = ['eq',1];
             $tmp = model('Website')->where($where)->count();
             $data['website_all'] = $tmp;
-            $where['website_time'] = ['egt',$totay];
+            $where['website_time'] = ['egt',$today];
             $tmp = model('Website')->where($where)->count();
             $data['website_today'] = $tmp;
             $data['website_min'] = model('Website')->min('website_id');
 
-            Cache::set($key,$data,$GLOBALS['config']['app']['cache_time']);
-        }
-        return $data;
+            return $data;
+        });
     }
 
     public function areaData($lp)

@@ -1,7 +1,9 @@
 <?php
 // 使用临时随机前缀的真实 MyISAM/InnoDB 表。只替换外部 HTTP 传输，不改写校对、SQL 或回滚逻辑。
 use Zglzh\Metadata\Api;
+use Zglzh\Metadata\Catalog;
 use Zglzh\Metadata\Command;
+use Zglzh\Metadata\Proofread;
 use Zglzh\Metadata\Store;
 
 if (PHP_SAPI !== 'cli') {
@@ -347,6 +349,29 @@ try {
     }
     verifyMetadata(!$store->change('metadata', 10, $start[10], ['vod_actor'=>'不应写入'], [], ['vod_name'=>'已更名'])
         && $store->conflicts === 1 && $rows() === $start, '原值校验失败');
+
+    // 跨过主键批次和热门 2000 条边界，验证缺项优先、去重、组内顺序和断点文件。
+    $pdo->exec("UPDATE $vod SET vod_status=0,vod_year=IF(vod_id=50,'未知','2019'),
+        vod_score=8,vod_actor='甲',vod_blurb='简介',vod_content='剧情'");
+    foreach (array_chunk(range(100, 2102), 250) as $chunk) {
+        $values = [];
+        foreach ($chunk as $id) {
+            $content = in_array($id, [101,1100], true) ? '  ' : '剧情';
+            $values[] = "($id,1,'2025',8,'甲','简介','$content','','','','')";
+        }
+        $pdo->exec("INSERT INTO $vod (vod_id,vod_status,vod_year,vod_score,vod_actor,vod_blurb,vod_content,
+            vod_play_url,vod_down_url,vod_plot_name,vod_plot_detail) VALUES " . implode(',', $values));
+    }
+    $job = new Proofread($store, new Catalog($client));
+    foreach ([
+        'recent'=>array_merge([101,1100,100], range(102,1099), range(1101,2102)),
+        'all'=>array_merge(range(2102,103), [101,100,102,50,10,20,30,40,60]),
+    ] as $scope=>$expected) {
+        $job->run($scope, 0, false);
+        $queue = json_decode(file_get_contents($store->directory . $store->batch . '.queue.json'), true);
+        verifyMetadata($queue === $expected, "校对队列 $scope 的分批顺序或去重错误");
+    }
+    unset($job);
     unset($store);
     echo "PASS  metadata, rankings, audit, rollback, auth, proxy\n";
 } finally {

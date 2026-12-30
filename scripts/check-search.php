@@ -67,6 +67,8 @@ function checkSearchCache()
     checkSearch($model->getResultIdList($name, 'vod_name') === [7], '未覆盖并发插入路径');
     checkSearch($model->getResultIdList($name, 'vod_name') === [7, 9], '覆盖了已有缓存');
     checkSearch((int)Db::name('vod_search')->value('search_hit_count') === 3, '命中次数未正确累加');
+    Db::execute("INSERT INTO {$prefix}vod VALUES (11, '另一部影片')");
+    checkSearch($model->getResultIdList($name . ',另一部', 'vod_name', true) === [7,9,11], '多词检索漏掉后一个词的首个 ID');
 }
 
 try {

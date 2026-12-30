@@ -98,17 +98,20 @@ class Vod extends Base
             $order = $param['order'] .' desc';
         }
 
+        $fields = 'vod_id,vod_name,vod_en,type_id,type_id_1,vod_status,vod_lock,vod_isend,vod_serial,vod_remarks,'
+            . 'vod_plot,vod_copyright,vod_hits,vod_hits_week,vod_score,vod_level,vod_play_from,vod_down_from,vod_time,vod_time_make';
         if(!empty($param['repeat'])){
+            // 一键删重仍依赖首次打开时的片名和最小 ID 快照。
             if($param['page'] ==1){
                 Db::execute('DROP TABLE IF EXISTS '.config('database.prefix').'tmpvod');
                 Db::execute('CREATE TABLE `'.config('database.prefix').'tmpvod` (`id1` int unsigned DEFAULT NULL, `name1` varchar(1024) NOT NULL DEFAULT \'\') ENGINE=MyISAM');
                 Db::execute('INSERT INTO `'.config('database.prefix').'tmpvod` (SELECT min(vod_id)as id1,vod_name as name1 FROM '.config('database.prefix').'vod GROUP BY name1 HAVING COUNT(name1)>1)');
             }
             $order='vod_name asc';
-            $res = model('Vod')->listRepeatData($where,$order,$param['page'],$param['limit']);
+            $res = model('Vod')->listRepeatData($where,$order,$param['page'],$param['limit'],0,$fields);
         }
         else{
-            $res = model('Vod')->listData($where,$order,$param['page'],$param['limit']);
+            $res = model('Vod')->listData($where,$order,$param['page'],$param['limit'],0,$fields);
         }
 
 
@@ -260,7 +263,14 @@ class Vod extends Base
 
             $page = $param['page_count'] - $param['page'] + 1;
             $order='vod_id desc';
-            $res = model('Vod')->listData($where,$order,$page,$param['limit']);
+            // 页数已在批处理入口统计。仅删除指定线路时需要读取对应地址。
+            $fields = 'vod_id,vod_name';
+            if ($param['ck_del'] == 2) {
+                $fields .= ',vod_play_from,vod_play_server,vod_play_note,vod_play_url';
+            } elseif ($param['ck_del'] == 3) {
+                $fields .= ',vod_down_from,vod_down_server,vod_down_note,vod_down_url';
+            }
+            $res = model('Vod')->listData($where,$order,$page,$param['limit'],0,$fields,0,0);
 
             foreach($res['list'] as  $k=>$v){
                 $where2 = [];

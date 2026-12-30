@@ -523,7 +523,7 @@ function mac_em_replace($s)
     return preg_replace("/\[em:(\d{1,})?\]/","<img src=\"". MAC_PATH ."static/images/face/$1.gif\" border=0/>",$s);
 }
 
-function mac_page_param($record_total, $page_size, $page_current, $page_url,$page_half=5)
+function mac_page_param($record_total, $page_size, $page_current, $page_url,$page_half=5, $max_pages=0)
 {
     $page_param = array();
     $page_num = array();
@@ -539,6 +539,9 @@ function mac_page_param($record_total, $page_size, $page_current, $page_url,$pag
     $page_param['page_current'] = $page_current;
 
     $page_total = ceil($record_total / $page_size);
+    if ($max_pages > 0) {
+        $page_total = min($page_total, $max_pages);
+    }
     $page_param['page_total'] = $page_total;
     $page_param['page_sp'] = MAC_PAGE_SP;
 
@@ -1579,6 +1582,8 @@ function mac_param_url(){
     $tmp = $_REQUEST;
     
     $input = array_merge($input,$tmp);
+    // 稀疏的路由参数很常见，避免每个列表标签重复触发未定义键的异常处理。
+    $input += array_fill_keys(explode(' ', 'page ajax tid mid rid pid sid nid uid level score limit id ids wd en state area year lang letter actor director tag class order by file name url type sex version blood starsign domain'), '');
     //$param['id'] = intval($input['id']);
     $param['page'] = intval($input['page']) <1 ? 1 : intval($input['page']);
     $param['ajax'] = intval($input['ajax']);
@@ -2861,6 +2866,10 @@ function mac_data_count($tid=0,$range='all',$flag='vod')
         $range='all';
     }
 
+    // 海螺等模板只展示今日更新数，无需按分类汇总全片库和其他模块。
+    if ($tid <= 0 && $range === 'today' && $flag === 'vod') {
+        return model('Extend')->vodToday();
+    }
     $data = model('Extend')->dataCount();
     $key = 'type_'.$range.'_'.$tid;
     if($tid>0 && in_array($flag,['vod','art']) ){

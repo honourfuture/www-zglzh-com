@@ -46,17 +46,18 @@ class Role extends Base {
         }
         $list = Db::name('Role')->field($field)->where($where)->order($order)->limit($limit_str)->select();
         $vod_list=[];
-        if($addition==1){
+        if($addition==1 && $list){
             $vod_ids=[];
             foreach($list as $k=>$v){
                 $vod_ids[$v['role_rid']] = $v['role_rid'];
             }
-            $where2=[];
-            $where2['vod_id'] = ['in', implode(',',$vod_ids)];
-            $tmp_list = model('Vod')->listData($where2,'vod_id desc',1,999,0);
-            //$tmp_list = Db::name('Vod')->field('vod_id,vod_name,vod_en,type_id,type_id_1')->where($where2)->select();
-            foreach($tmp_list['list'] as $k=>$v){
-                $vod_list[$v['vod_id']] = $v;
+            // 角色只引用本页关联作品。保留链接所需分类和数据接口使用的豆瓣编号、导演。
+            $fields = 'vod_id,vod_name,vod_en,vod_time,type_id,type_id_1,vod_douban_id,vod_director';
+            foreach (array_chunk($vod_ids, 100) as $batch) {
+                $tmp_list = model('Vod')->listData(['vod_id'=>['in',$batch]], 'vod_id desc', 1, count($batch), 0, $fields, 1, 0);
+                foreach($tmp_list['list'] as $v){
+                    $vod_list[$v['vod_id']] = $v;
+                }
             }
         }
         foreach($list as $k=>$v){

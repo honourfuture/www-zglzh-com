@@ -176,16 +176,21 @@ class SeoLinks extends Base
     {
         $ids = [];
         foreach ($tags as $tag) {
-            $ids = array_merge($ids, $tag['ids']);
+            $ids += array_fill_keys($tag['ids'], true);
         }
         if (!$ids) {
             return [];
         }
-        $rows = Db::name('Vod')->field('vod_id,vod_class,vod_area,vod_year,vod_lang')
-            ->where('type_id', 'in', $types)->where('vod_id', 'in', array_unique($ids))->select();
-        $hits = array_column(self::filtered($rows, $filters), 'vod_id');
+        $hits = [];
+        foreach (array_chunk(array_keys($ids), 100) as $batch) {
+            $rows = Db::name('Vod')->field('vod_id,vod_class,vod_area,vod_year,vod_lang')
+                ->where('type_id', 'in', $types)->where('vod_id', 'in', $batch)->select();
+            $hits += array_fill_keys(array_column(self::filtered($rows, $filters), 'vod_id'), true);
+        }
         foreach ($tags as $id=>$tag) {
-            $tags[$id]['ids'] = array_intersect($tag['ids'], $hits);
+            $tags[$id]['ids'] = array_filter($tag['ids'], static function ($vodId) use ($hits) {
+                return isset($hits[$vodId]);
+            });
             if (!$tags[$id]['ids']) {
                 unset($tags[$id]);
             }

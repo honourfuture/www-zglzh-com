@@ -1,5 +1,6 @@
 <?php
 namespace app\admin\controller;
+use app\common\model\VodListCache;
 use think\Db;
 
 class Type extends Base
@@ -17,10 +18,12 @@ class Type extends Base
         $res = model('Type')->listData($where,$order,'tree');
 
         $list_count =[];
-        //视频数量
-        $tmp = model('Vod')->field('type_id_1,type_id,count(vod_id) as cc')->where($where)->group('type_id_1,type_id')->select();
+        // 后台包括下架影片，必须与前台的已发布统计分开缓存。
+        $tmp = VodListCache::remember('stats:adminTypes', 60, static function () {
+            return Db::name('Vod')->field('type_id_1,type_id,count(*) as cc')->group('type_id,type_id_1')->select();
+        });
         foreach($tmp as $k=>$v){
-            $list_count[$v['type_id_1']] += $v['cc'];
+            $list_count[$v['type_id_1']] = ($list_count[$v['type_id_1']] ?? 0) + $v['cc'];
             $list_count[$v['type_id']] = $v['cc'];
         }
         //文章数量

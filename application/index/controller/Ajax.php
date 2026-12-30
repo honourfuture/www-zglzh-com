@@ -1,6 +1,8 @@
 <?php
 namespace app\index\controller;
 
+use app\common\model\Vod;
+use app\common\model\VodListCache;
 
 class Ajax extends Base
 {
@@ -16,6 +18,19 @@ class Ajax extends Base
     public function index()
     {
 
+    }
+
+    // 与模板列表使用相同的发布状态和分类权限，生效的条件也参与缓存键。
+    private static function publicVodFilter(array $where): array
+    {
+        $where['vod_status'] = ['eq', 1];
+        if (!empty($GLOBALS['config']['app']['popedom_filter'])) {
+            $denied = mac_get_popedom_filter($GLOBALS['user']['group']['group_type'] ?? '');
+            if ($denied !== '') {
+                $where['type_id'] = ['not in', explode(',', $denied)];
+            }
+        }
+        return $where;
     }
 
     //加载最多不超过20页数据，防止非法采集。每页条数可以是10,20,30
@@ -49,16 +64,23 @@ class Ajax extends Base
                 }
             }
         }
-        $field='*';
-        $res = model($pre)->listData($where,$order,$page,$limit,0,$field);
+        if ($pre === 'vod') {
+            // 缓存公开影片页的数据，当前请求的图片和详情链接仍在下方生成。
+            $where = self::publicVodFilter($where);
+            $key = 'ajax:data:' . serialize([$where, (int)$page, (int)$limit]);
+            $res = VodListCache::remember($key, 30, static function () use ($where, $order, $page, $limit) {
+                $res = model('Vod')->listData($where, $order, $page, $limit, 0, Vod::LIST_FIELDS);
+                if ($res['code'] == 1) {
+                    $res['list'] = Vod::withPublicScores($res['list']);
+                }
+                return $res;
+            });
+        } else {
+            $res = model($pre)->listData($where,$order,$page,$limit,0,'*');
+        }
         if($res['code']==1) {
-            if ($pre === 'vod') {
-                $res['list'] = \app\common\model\Vod::withPublicScores($res['list']);
-            }
             foreach ($res['list'] as $k => &$v) {
                 unset($v[$pre.'_time_hits'],$v[$pre.'_time_make']);
-                $v[$pre.'_time'] = date('Y-m-d H:i:s',$v[$pre.'_time']);
-                $v[$pre.'_time_add'] = date('Y-m-d H:i:s',$v[$pre.'_time_add']);
                 if($mid=='1'){
                     $v['vod_score'] = $v['display_score'];
                     unset($v['vod_play_from'],$v['vod_play_server'],$v['vod_play_note'],$v['vod_play_url']);
@@ -81,6 +103,9 @@ class Ajax extends Base
                 elseif($mid=='11'){
                     $v['detail_link'] = mac_url_website_detail($v);
                 }
+                // 链接规则里的年、月、日需要原始时间戳。
+                $v[$pre.'_time'] = date('Y-m-d H:i:s',$v[$pre.'_time']);
+                $v[$pre.'_time_add'] = date('Y-m-d H:i:s',$v[$pre.'_time_add']);
                 $v[$pre.'_pic'] = mac_url_img($v[$pre.'_pic']);
                 $v[$pre.'_pic_thumb'] = mac_url_img($v[$pre.'_pic_thumb']);
                 $v[$pre.'_pic_slide'] = mac_url_img($v[$pre.'_pic_slide']);
@@ -114,7 +139,16 @@ class Ajax extends Base
 
         $url = mac_url_search(['wd'=>'mac_wd'],$pre);
 
-        $res = model($pre)->listData($where,$order,1,$limit,0,$field);
+        if ($pre === 'vod') {
+            $limit = min(20, $limit);
+            $where = self::publicVodFilter($where);
+            $key = 'ajax:suggest:' . serialize([$where, $limit]);
+            $res = VodListCache::remember($key, 30, static function () use ($where, $order, $limit, $field) {
+                return model('Vod')->listData($where, $order, 1, $limit, 0, $field, 0);
+            });
+        } else {
+            $res = model($pre)->listData($where,$order,1,$limit,0,$field);
+        }
         if($res['code']==1) {
             foreach ($res['list'] as $k => $v) {
                 $res['list'][$k]['pic'] = mac_url_img($v['pic']);

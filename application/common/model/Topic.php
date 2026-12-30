@@ -293,8 +293,7 @@ class Topic extends Base {
                 $where['vod_id'] = ['in', $info['topic_rel_vod']];
                 $where['vod_status'] = ['eq', 1];
                 $order = 'vod_time desc';
-                $field = '*';
-                $res = model('Vod')->listData($where, $order, 1, 999, 0, $field);
+                $res = model('Vod')->listData($where, $order, 1, 999, 0, Vod::LIST_FIELDS, 1, 0);
                 if ($res['code'] == 1) {
                     $info['vod_list'] = $res['list'];
                 }
@@ -316,8 +315,7 @@ class Topic extends Base {
                 $where['vod_tag'] = ['like', mac_like_arr($info['topic_tag']),'OR'];
                 $where['vod_status'] = ['eq', 1];
                 $order = 'vod_time desc';
-                $field = '*';
-                $res = model('Vod')->listData($where, $order, 1, 999, 0, $field);
+                $res = model('Vod')->listData($where, $order, 1, 999, 0, Vod::LIST_FIELDS, 1, 0);
                 if ($res['code'] == 1) {
                     $info['vod_list'] = array_merge($info['vod_list'],$res['list']);
                 }
@@ -332,6 +330,7 @@ class Topic extends Base {
                     $info['art_list'] = array_merge($info['art_list'],$res['list']);
                 }
             }
+            $info['vod_list'] = Vod::withPublicScores($info['vod_list']);
             if($GLOBALS['config']['app']['cache_core']==1 && $data_cache && $cache==1) {
                 Cache::set($key, $info);
             }

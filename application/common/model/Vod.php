@@ -6,6 +6,13 @@ use app\common\util\Pinyin;
 use app\common\validate\Vod as VodValidate;
 
 class Vod extends Base {
+    // 仅详情、静态生成和采集接口需要完整记录。卡片、榜单、筛选页不取任何 TEXT 列。
+    const LIST_FIELDS = 'vod_id,type_id,type_id_1,group_id,vod_name,vod_sub,vod_en,vod_pic,vod_pic_thumb,vod_pic_slide,'
+        . 'vod_actor,vod_director,vod_blurb,vod_remarks,vod_serial,vod_total,vod_year,vod_area,vod_lang,vod_class,'
+        . 'vod_time,vod_time_add,vod_duration,vod_version,vod_state,vod_level,vod_isend,vod_color,vod_pubdate,'
+        . 'vod_hits,vod_hits_day,vod_hits_week,vod_hits_month,vod_douban_score,vod_score,vod_douban_id';
+    const SHOW_PAGES = 100;
+
     // 设置数据表（不含前缀）
     protected $name = 'vod';
 
@@ -50,8 +57,10 @@ class Vod extends Base {
         unset($row);
         $tmdb = [];
         if ($ids && self::hasSignals()) {
-            $tmdb = Db::name('VodSignal')->where('signal_vod_id', 'in', $ids)
-                ->column('tmdb_score', 'signal_vod_id');
+            foreach (array_chunk(array_unique($ids), 100) as $batch) {
+                $tmdb += Db::name('VodSignal')->where('signal_vod_id', 'in', $batch)
+                    ->column('tmdb_score', 'signal_vod_id');
+            }
         }
         foreach ($rows as &$row) {
             $score = (float)$row['vod_douban_score'];
@@ -68,162 +77,89 @@ class Vod extends Base {
         return $rows;
     }
 
-    private static function hasHeat($field)
-    {
-        static $active = [];
-        if (!isset($active[$field])) {
-            $active[$field] = self::hasSignals() && Db::name('VodSignal')->where($field, '>', 0)->value($field) > 0;
-        }
-        return $active[$field];
-    }
-
-    private static function publicOrder(&$where, $by, $direction, $rank, $paged)
-    {
-        $sort = $direction === 'asc' ? 'ASC' : 'DESC';
-        if ($by === 'score') {
-            // 排序在分页之前完成。升序和降序都把暂无评分的影片留到最后。
-            $score = 'CASE WHEN vod_douban_score > 0 AND vod_douban_score <= 10 THEN vod_douban_score';
-            if (self::hasSignals()) {
-                $where['_joinSignals'] = true;
-                $score .= ' WHEN tmdb_score > 0 AND tmdb_score <= 10 THEN tmdb_score';
-            }
-            $fallback = $sort === 'ASC' ? 11 : 0;
-            return Db::raw("$score ELSE $fallback END $sort, vod_id DESC");
-        }
-
-        // 总榜保留站内累计。最热筛选和分页使用外部热度优先，未上榜的影片仍然可见。
-        $first = '';
-        if (($by === 'hits' && !$rank) || $by === 'hits_week') {
-            $signal = $by === 'hits' ? 'rank_popular' : 'rank_week';
-            if (self::hasHeat($signal)) {
-                $where['_joinSignals'] = true;
-                if ($by === 'hits_week' && ($rank || !$paged)) {
-                    $where['rank_week'] = ['gt', 0];
-                    return "rank_week $sort, vod_id ASC";
-                }
-                $first = "CASE WHEN $signal > 0 THEN 0 ELSE 1 END, COALESCE($signal, 0) $sort, ";
-            }
-        }
-        $local = 'vod_' . $by;
-        if ($by === 'hits_week' || $by === 'hits_month') {
-            // CMS 在下一次访问时才重置计数，周日零点为一周的起点。
-            $start = $by === 'hits_week' ? strtotime('-' . date('w') . ' days', strtotime('today'))
-                : strtotime(date('Y-m-01'));
-            $valid = "vod_time_hits BETWEEN $start AND UNIX_TIMESTAMP() AND $local > 0 AND $local <= vod_hits";
-            if ($rank || !$paged) {
-                $where['_string'] = empty($where['_string']) ? $valid : '(' . $where['_string'] . ') AND ' . $valid;
-                return "$local $sort";
-            }
-            return Db::raw($first . "CASE WHEN $valid THEN $local ELSE 0 END $sort, vod_id DESC");
-        }
-        return $first ? Db::raw($first . "$local $sort, vod_id DESC") : "$local $sort";
-    }
-
-    private function listQuery($query, $where, $bind)
-    {
-        if (isset($bind['actor_pattern'])) {
-            // 先扫描现有演员索引，再按演员串回表。二进制比较保留大小写和尾部空格的差异。
-            $query->table('(SELECT v.* FROM (
-                SELECT DISTINCT vod_actor AS names, BINARY vod_actor AS exact_names
-                FROM __VOD__
-                WHERE LOCATE(BINARY :actor_name, BINARY vod_actor) > 0
-                AND CONVERT(vod_actor USING utf8mb4) COLLATE utf8mb4_bin REGEXP :actor_pattern
-            ) credits STRAIGHT_JOIN __VOD__ v
-                ON v.vod_actor = credits.names AND BINARY v.vod_actor = credits.exact_names
-            ) matched_vod')->bind($bind);
-            $bind = null;
-        }
-        if (!empty($where['_joinSignals'])) {
-            // 仅排序需要时关联。信号表按影片主键唯一，分页计数和演员精确查询共用此条件。
-            $query->join('__VOD_SIGNAL__', 'signal_vod_id=vod_id', 'LEFT');
-            unset($where['_joinSignals']);
-        }
-        $whereSql = '';
-        if (is_array($where) && isset($where['_string'])) {
-            $whereSql = $where['_string'];
-            unset($where['_string']);
-        }
-        return $query->where($where)->where($whereSql, $bind);
-    }
-
     public function countData($where, $bind = null)
     {
-        // 排序本身不影响总条数，分页统计无需关联信号表。
-        if (isset($where['_joinSignals']) && !isset($where['rank_week'])) {
-            unset($where['_joinSignals']);
-        }
-        return $this->listQuery($this->db(true, false), $where, $bind)->count();
+        return (new VodListQuery($where, $bind))->count();
     }
 
-    public function listData($where,$order,$page=1,$limit=20,$start=0,$field='*',$addition=1,$totalshow=1,$bind=null)
+    private function listResult($list, $page, $limit, $total, $addition)
     {
-        if(!is_array($where)){
-            $where = json_decode($where,true);
-        }
-        $limit_str = ($limit * ($page-1) + $start) .",".$limit;
-        $total = 0;
-        if($totalshow==1) {
-            $total = $this->countData($where, $bind);
-        }
-
-        $list = $this->listQuery(Db::name('Vod'), $where, $bind)->field($field)->order($order)->limit($limit_str)->select();
-
-        //分类
-        $type_list = model('Type')->getCache('type_list');
-        //用户组
-        $group_list = model('Group')->getCache('group_list');
-
-        foreach($list as $k=>$v){
-            if($addition==1){
-	            if(!empty($v['type_id'])) {
-	                $list[$k]['type'] = $type_list[$v['type_id']];
-                    $list[$k]['type_1'] = $type_list[$list[$k]['type']['type_pid']];
-	            }
-	            if(!empty($v['group_id'])) {
-	                $list[$k]['group'] = $group_list[$v['group_id']];
-	            }
+        if ($list && $addition) {
+            $types = model('Type')->getCache('type_list');
+            $groups = model('Group')->getCache('group_list');
+            foreach ($list as &$row) {
+                if (!empty($row['type_id'])) {
+                    $row['type'] = $types[$row['type_id']] ?? [];
+                    $row['type_1'] = $types[$row['type']['type_pid'] ?? 0] ?? [];
+                }
+                if (!empty($row['group_id'])) {
+                    $row['group'] = $groups[$row['group_id']] ?? [];
+                }
             }
+            unset($row);
         }
-        return ['code'=>1,'msg'=>lang('data_list'),'page'=>$page,'pagecount'=>ceil($total/$limit),'limit'=>$limit,'total'=>$total,'list'=>$list];
+        return ['code'=>1, 'msg'=>lang('data_list'), 'page'=>$page, 'pagecount'=>ceil($total/$limit),
+            'limit'=>$limit, 'total'=>$total, 'list'=>$list];
     }
 
-    public function listRepeatData($where,$order,$page=1,$limit=20,$start=0,$field='*',$addition=1)
+    public function listData($where,$order,$page=1,$limit=20,$start=0,$field=self::LIST_FIELDS,$addition=1,$totalshow=1,$bind=null)
     {
-        if(!is_array($where)){
-            $where = json_decode($where,true);
+        $where = is_array($where) ? $where : json_decode($where, true);
+        $query = new VodListQuery($where, $bind);
+        $limit = max(1, (int)$limit);
+        $offset = $limit * max(0, (int)$page - 1) + max(0, (int)$start);
+        $total = $totalshow ? $query->count() : 0;
+        $ids = $query->ids($order, $offset, $limit);
+        return $this->listResult($query->rows($ids, $field), $page, $limit, $total, $addition);
+    }
+
+    public function listRepeatData($where,$order,$page=1,$limit=20,$start=0,$field=self::LIST_FIELDS,$addition=1)
+    {
+        $where = is_array($where) ? $where : json_decode($where, true);
+        $where['_string'] = (empty($where['_string']) ? '' : '(' . $where['_string'] . ') AND ')
+            . 'vod_name IN (SELECT name1 FROM ' . config('database.prefix') . 'tmpvod)';
+        return $this->listData($where, $order, $page, $limit, $start, $field, $addition);
+    }
+
+    // 冷查只扫演员索引中的字符串。在 PHP 中按完整成员精确比较，复用跨分类的 ID 集合。
+    private static function actorIds(string $actor): array
+    {
+        if ($actor === '' || strpos(mac_format_text($actor, true), ',') !== false) {
+            return [];
         }
-        $limit_str = ($limit * ($page-1) + $start) .",".$limit;
-
-        $total = $this
-            ->join('tmpvod t','t.name1 = vod_name')
-            ->where($where)
-            ->count();
-
-        $list = Db::name('Vod')
-            ->join('tmpvod t','t.name1 = vod_name')
-            ->field($field)
-            ->where($where)
-            ->order($order)
-            ->limit($limit_str)
-            ->select();
-
-        //分类
-        $type_list = model('Type')->getCache('type_list');
-        //用户组
-        $group_list = model('Group')->getCache('group_list');
-
-        foreach($list as $k=>$v){
-            if($addition==1){
-                if(!empty($v['type_id'])) {
-                    $list[$k]['type'] = $type_list[$v['type_id']];
-                    $list[$k]['type_1'] = $type_list[$list[$k]['type']['type_pid']];
-                }
-                if(!empty($v['group_id'])) {
-                    $list[$k]['group'] = $group_list[$v['group_id']];
+        return VodListCache::remember('count:actor:' . $actor, 600, static function () use ($actor) {
+            $credits = Db::name('Vod')->where('LOCATE(BINARY :actor, BINARY vod_actor) > 0', ['actor' => $actor])
+                ->column('vod_actor');
+            $matches = [];
+            foreach (array_unique($credits) as $credit) {
+                foreach (preg_split('~[,，、/|]~u', $credit) as $name) {
+                    if (preg_replace('/^[\s　]+|[\s　]+$/u', '', $name) === $actor) {
+                        $matches[$credit] = true;
+                        break;
+                    }
                 }
             }
+            $ids = [];
+            foreach (array_chunk(array_keys($matches), 100) as $batch) {
+                $rows = Db::name('Vod')->where('vod_actor', 'in', $batch)->field('vod_id,vod_actor')->select();
+                foreach ($rows as $row) {
+                    // SQL 排序规则可能忽略大小写或尾部空格。
+                    if (isset($matches[$row['vod_actor']])) {
+                        $ids[$row['vod_id']] = true;
+                    }
+                }
+            }
+            return array_keys($ids);
+        });
+    }
+
+    private static function restrictIds(array &$where, array $ids)
+    {
+        if (isset($where['vod_id'])) {
+            list($operator, $values) = $where['vod_id'];
+            $ids = $operator === 'in' ? array_intersect($ids, $values) : array_diff($ids, $values);
         }
-        return ['code'=>1,'msg'=>lang('data_list'),'page'=>$page,'pagecount'=>ceil($total/$limit),'limit'=>$limit,'total'=>$total,'list'=>$list];
+        $where['vod_id'] = ['in', array_values(array_unique($ids))];
     }
 
     public function listCacheData($lp)
@@ -232,43 +168,44 @@ class Vod extends Base {
             $lp = json_decode($lp,true);
         }
 
-        $order = $lp['order'];
-        $by = $lp['by'];
-        $type = $lp['type'];
-        $ids = $lp['ids'];
-        $rel = $lp['rel'];
-        $paging = $lp['paging'];
-        $pageurl = $lp['pageurl'];
-        $level = $lp['level'];
-        $area = $lp['area'];
-        $lang = $lp['lang'];
-        $state = $lp['state'];
-        $wd = $lp['wd'];
-        $tag = $lp['tag'];
-        $class = $lp['class'];
-        $letter = $lp['letter'];
-        $actor = $lp['actor'];
-        $director = $lp['director'];
-        $version = $lp['version'];
-        $year = $lp['year'];
-        $start = intval(abs($lp['start']));
-        $num = intval(abs($lp['num']));
-        $half = intval(abs($lp['half']));
-        $weekday = $lp['weekday'];
-        $tv = $lp['tv'];
-        $timeadd = $lp['timeadd'];
-        $timehits = $lp['timehits'];
-        $time = $lp['time'];
-        $hitsmonth = $lp['hitsmonth'];
-        $hitsweek = $lp['hitsweek'];
-        $hitsday = $lp['hitsday'];
-        $hits = $lp['hits'];
-        $not = $lp['not'];
-        $cachetime = $lp['cachetime'];
-        $isend = $lp['isend'];
-        $plot = $lp['plot'];
-        $typenot = $lp['typenot'];
-        $name = $lp['name'];
+        $order = $lp['order'] ?? '';
+        $by = $lp['by'] ?? '';
+        $type = $lp['type'] ?? '';
+        $ids = $lp['ids'] ?? '';
+        $rel = $lp['rel'] ?? '';
+        $paging = $lp['paging'] ?? '';
+        $pageurl = $lp['pageurl'] ?? '';
+        $show = $pageurl === 'vod/show';
+        $level = $lp['level'] ?? '';
+        $area = $lp['area'] ?? '';
+        $lang = $lp['lang'] ?? '';
+        $state = $lp['state'] ?? '';
+        $wd = $lp['wd'] ?? '';
+        $tag = $lp['tag'] ?? '';
+        $class = $lp['class'] ?? '';
+        $letter = $lp['letter'] ?? '';
+        $actor = $lp['actor'] ?? '';
+        $director = $lp['director'] ?? '';
+        $version = $lp['version'] ?? '';
+        $year = $lp['year'] ?? '';
+        $start = abs((int)($lp['start'] ?? 0));
+        $num = abs((int)($lp['num'] ?? 0));
+        $half = abs((int)($lp['half'] ?? 0));
+        $weekday = $lp['weekday'] ?? '';
+        $tv = $lp['tv'] ?? '';
+        $timeadd = $lp['timeadd'] ?? '';
+        $timehits = $lp['timehits'] ?? '';
+        $time = $lp['time'] ?? '';
+        $hitsmonth = $lp['hitsmonth'] ?? '';
+        $hitsweek = $lp['hitsweek'] ?? '';
+        $hitsday = $lp['hitsday'] ?? '';
+        $hits = $lp['hits'] ?? '';
+        $not = $lp['not'] ?? '';
+        $cachetime = $lp['cachetime'] ?? '';
+        $isend = $lp['isend'] ?? '';
+        $plot = $lp['plot'] ?? '';
+        $typenot = $lp['typenot'] ?? '';
+        $name = $lp['name'] ?? '';
 
         $page = 1;
         $where=[];
@@ -289,6 +226,9 @@ class Vod extends Base {
         if($paging=='yes') {
             $param = mac_search_len_check($param);
             $totalshow = 1;
+            if ($show && !self::validShowFilters($param)) {
+                abort(404, lang('page_not_found'));
+            }
             if(!empty($param['id'])){
                 //$type = intval($param['id']);
             }
@@ -477,14 +417,11 @@ class Vod extends Base {
         if(!empty($tid)) {
             $where['type_id|type_id_1'] = ['eq',$tid];
         }
-        if(!in_array($GLOBALS['aid'],[13,14,15]) && !empty($param['id'])){
-            //$where['vod_id'] = ['not in',$param['id']];
-        }
 
         if(!empty($hitsmonth)){
             $tmp = explode(' ',$hitsmonth);
             if(count($tmp)==1){
-                $where['vod_hits_month'] = ['gt', $tmp];
+                $where['vod_hits_month'] = ['gt', $tmp[0]];
             }
             else{
                 $where['vod_hits_month'] = [$tmp[0],$tmp[1]];
@@ -493,7 +430,7 @@ class Vod extends Base {
         if(!empty($hitsweek)){
             $tmp = explode(' ',$hitsweek);
             if(count($tmp)==1){
-                $where['vod_hits_week'] = ['gt', $tmp];
+                $where['vod_hits_week'] = ['gt', $tmp[0]];
             }
             else{
                 $where['vod_hits_week'] = [$tmp[0],$tmp[1]];
@@ -502,7 +439,7 @@ class Vod extends Base {
         if(!empty($hitsday)){
             $tmp = explode(' ',$hitsday);
             if(count($tmp)==1){
-                $where['vod_hits_day'] = ['gt', $tmp];
+                $where['vod_hits_day'] = ['gt', $tmp[0]];
             }
             else{
                 $where['vod_hits_day'] = [$tmp[0],$tmp[1]];
@@ -511,7 +448,7 @@ class Vod extends Base {
         if(!empty($hits)){
             $tmp = explode(' ',$hits);
             if(count($tmp)==1){
-                $where['vod_hits'] = ['gt', $tmp];
+                $where['vod_hits'] = ['gt', $tmp[0]];
             }
             else{
                 $where['vod_hits'] = [$tmp[0],$tmp[1]];
@@ -522,109 +459,29 @@ class Vod extends Base {
             $where['vod_isend'] = $isend;
         }
 
-        $hasExactActor = array_key_exists('actorexact', $lp);
-        if ($hasExactActor) {
+        $exact = null;
+        if (array_key_exists('actorexact', $lp)) {
             $actor = '';
+            $exact = is_string($lp['actorexact']) ? (string)preg_replace('/^\s+|\s+$/u', '', $lp['actorexact']) : '';
         }
-        $vod_search = model('VodSearch');
-        $vod_search_enabled = $vod_search->isFrontendEnabled();
-        $max_id_count = $vod_search->maxIdCount;
-        if ($vod_search_enabled) {
-            // 开启搜索优化，查询并缓存Id
-            $search_id_list = [];
-            if(!empty($wd)) {
-                $role = 'vod_name';
-                if(!empty($GLOBALS['config']['app']['search_vod_rule'])){
-                    $role .= '|'.$GLOBALS['config']['app']['search_vod_rule'];
-                }
-                $where[$role] = ['like', '%' . $wd . '%'];
-                if (count($search_id_list_tmp = $vod_search->getResultIdList($wd, $role)) <= $max_id_count) {
-                    $search_id_list += $search_id_list_tmp;
-                    unset($where[$role]);
-                }
+        $search = [];
+        if (!empty($wd)) {
+            $role = 'vod_name';
+            if (!empty($GLOBALS['config']['app']['search_vod_rule'])) {
+                $role .= '|' . $GLOBALS['config']['app']['search_vod_rule'];
             }
-            if(!empty($name)) {
-                $where['vod_name'] = ['like',mac_like_arr($name),'OR'];
-                if (count($search_id_list_tmp = $vod_search->getResultIdList($name, 'vod_name')) <= $max_id_count) {
-                    $search_id_list += $search_id_list_tmp;
-                    unset($where['vod_name']);
-                }
-            }
-            if(!empty($tag)) {
-                $where['vod_tag'] = ['like',mac_like_arr($tag),'OR'];
-                if (count($search_id_list_tmp = $vod_search->getResultIdList($tag, 'vod_tag', true)) <= $max_id_count) {
-                    $search_id_list += $search_id_list_tmp;
-                    unset($where['vod_tag']);
-                }
-            }
-            if(!empty($class)) {
-                $where['vod_class'] = ['like',mac_like_arr($class), 'OR'];
-                if (count($search_id_list_tmp = $vod_search->getResultIdList($class, 'vod_class', true)) <= $max_id_count) {
-                    $search_id_list += $search_id_list_tmp;
-                    unset($where['vod_class']);
-                }
-            }
-            if(!empty($actor)) {
-                $where['vod_actor'] = ['like', mac_like_arr($actor), 'OR'];
-                if (count($search_id_list_tmp = $vod_search->getResultIdList($actor, 'vod_actor', true)) <= $max_id_count) {
-                    $search_id_list += $search_id_list_tmp;
-                    unset($where['vod_actor']);
-                }
-            }
-            if(!empty($director)) {
-                $where['vod_director'] = ['like',mac_like_arr($director),'OR'];
-                if (count($search_id_list_tmp = $vod_search->getResultIdList($director, 'vod_director', true)) <= $max_id_count) {
-                    $search_id_list += $search_id_list_tmp;
-                    unset($where['vod_director']);
-                }
-            }
-            $search_id_list = array_unique($search_id_list);
-            if (!empty($search_id_list)) {
-                $where['_string'] = "vod_id IN (" . join(',', $search_id_list) . ")";
-            }
-        } else {
-            // 不开启搜索优化，使用默认条件
-            if(!empty($wd)) {
-                $role = 'vod_name';
-                if(!empty($GLOBALS['config']['app']['search_vod_rule'])){
-                    $role .= '|'.$GLOBALS['config']['app']['search_vod_rule'];
-                }
-                $where[$role] = ['like', '%' . $wd . '%'];
-            }
-            if(!empty($name)) {
-                $where['vod_name'] = ['like',mac_like_arr($name),'OR'];
-            }
-            if(!empty($tag)) {
-                $where['vod_tag'] = ['like',mac_like_arr($tag),'OR'];
-            }
-            if(!empty($class)) {
-                $where['vod_class'] = ['like',mac_like_arr($class), 'OR'];
-            }
-            if(!empty($actor)) {
-                $where['vod_actor'] = ['like', mac_like_arr($actor), 'OR'];
-            }
-            if(!empty($director)) {
-                $where['vod_director'] = ['like',mac_like_arr($director),'OR'];
-            }
+            $search[] = [$role, $wd, false, ['like', '%' . $wd . '%']];
         }
-        $bind = null;
-        if ($hasExactActor) {
-            $actorName = is_string($lp['actorexact']) ? preg_replace('/^\s+|\s+$/u', '', $lp['actorexact']) : '';
-            if ($actorName !== null && $actorName !== '' && strpos(mac_format_text($actorName, true), ',') === false) {
-                // 匹配完整成员，兼容历史数据的分隔符，同时保留姓名内部的空格。
-                $separator = ',|，|、|/|[|]';
-                $padding = '([[:space:]]|　)*';
-                $bind['actor_name'] = $actorName;
-                $bind['actor_pattern'] = '(^|' . $separator . ')' . $padding . preg_quote($actorName) . $padding . '(' . $separator . '|$)';
-            } else {
-                $where['_string'] = empty($where['_string']) ? '1 = 0' : $where['_string'] . ' AND 1 = 0';
+        foreach (['vod_name'=>$name, 'vod_tag'=>$tag, 'vod_class'=>$class, 'vod_actor'=>$actor, 'vod_director'=>$director] as $field=>$value) {
+            if (!empty($value)) {
+                $search[] = [$field, $value, $field !== 'vod_name', ['like', mac_like_arr($value), 'OR']];
             }
         }
         if(in_array($plot,['0','1'])){
             $where['vod_plot'] = $plot;
         }
 
-        if(defined('ENTRANCE') && ENTRANCE == 'index' && $GLOBALS['config']['app']['popedom_filter'] ==1){
+        if(defined('ENTRANCE') && ENTRANCE == 'index' && !empty($GLOBALS['config']['app']['popedom_filter'])){
             $type_ids = mac_get_popedom_filter($GLOBALS['user']['group']['group_type']);
             if(!empty($type_ids)){
                 if(!empty($where['type_id'])){
@@ -635,90 +492,74 @@ class Vod extends Base {
                 }
             }
         }
-        // 优化随机视频排序rnd的性能问题
-        // https://github.com/magicblack/maccms10/issues/967
-        $use_rand = false;
-        if($by=='rnd'){
-            $use_rand = true;
-            $algo2_threshold = 2000;
-            $data_count = $this->countData($where, $bind);
-            $where_string_addon = "";
-            if ($data_count > $algo2_threshold) {
-                $row = $this->field("MAX(vod_id) AS id_max, MIN(vod_id) AS id_min")->find();
-                if (
-                    !empty($row) && 
-                    !empty($row_data = $row->toArray()) && 
-                    !empty($row_data['id_min']) && 
-                    !empty($row_data['id_max']) && 
-                    $row_data['id_max'] > $row_data['id_min']
-                ) {
-                    $id_list = range($row_data['id_min'], $row_data['id_max']);
-                    $specified_list = array_rand($id_list, intval($algo2_threshold / 2));
-                    if (!empty($specified_list)) {
-                        $where_string_addon = " AND vod_id IN (" . join(',', $specified_list) . ")";
-                    }
-                }
-            }
-            if (!empty($where_string_addon)) {
-                $where['_string'] .= $where_string_addon;
-                $where['_string'] = trim($where['_string'], " AND ");
-            } else {
-                $page_total = floor($data_count / $lp['num']) + 1;
-                if($data_count < $lp['num']){
-                    $lp['num'] = $data_count;
-                }
-                $randi = @mt_rand(1, $page_total);
-                $page = $randi;
-            }
-            $by = 'hits_week';
-            $order = 'desc';
-        }
-
-        if(!in_array($by, ['id', 'time','time_add','score','hits','hits_day','hits_week','hits_month','up','down','level','rnd'])) {
+        if (!in_array($by, ['id','time','time_add','score','hits','hits_day','hits_week','hits_month','up','down','level','rnd'], true)
+            || ($by === 'rnd' && $totalshow)) {
             $by = 'time';
         }
-        if(!in_array($order, ['asc', 'desc'])) {
-            $order = 'desc';
-        }
-        $rank = isset($lp['fields']) && $lp['fields'] === 'rank' && in_array($by, ['hits', 'hits_month', 'hits_week'], true);
-        $order = $use_rand ? 'vod_hits_week desc' : self::publicOrder($where, $by, $order, $rank, $paging === 'yes');
-        $where_cache = $where;
-        if ($bind) {
-            $where_cache['bindings'] = $bind;
-        }
-        if($use_rand){
-            unset($where_cache['vod_id']);
-            $where_cache['order'] = 'rnd';
-        }
-
-        // 榜单只取列表和链接所需的字段，避免读出整段剧情、播放和下载地址。
-        $field = '*';
-        if ($rank) {
-            $field = 'vod_id,vod_en,vod_time,type_id,type_id_1,vod_name,vod_pic,vod_sub,vod_actor,vod_douban_score,'
-                . 'vod_serial,vod_total,vod_remarks,vod_year,vod_area,vod_class,vod_blurb,vod_' . $by;
-            if (!empty($where['_joinSignals'])) {
-                $field .= ',rank_week,tmdb_score';
+        $order = $order === 'asc' ? 'asc' : 'desc';
+        $rank = ($lp['fields'] ?? '') === 'rank' && in_array($by, ['hits','hits_month','hits_week'], true);
+        $ttl = (int)($cachetime ?: ($GLOBALS['config']['app']['cache_time'] ?? 0));
+        $ttl = $ttl > 0 ? min($ttl, 60) : 60;
+        $optimise = $search && model('VodSearch')->isFrontendEnabled();
+        // 不含 pageurl、跟踪参数、随机起点。权限已反映在 where 中，页码、排序、榜单口径分别隔离。
+        $key = serialize([$where, $search, $optimise, $exact, $order, $by, $rank, $totalshow, $page, $num, $start,
+            in_array($by, ['hits_week','hits_month'], true) ? date('Ymd') : '']);
+        $res = VodListCache::remember(($show ? 'show:' : 'list:') . $key, $ttl, function () use (
+            $where, $search, $optimise, $exact, $by, $order, $rank, $totalshow, $page, $num, $start
+        ) {
+            foreach ($search as $filter) {
+                list($field, $word, $multiple, $like) = $filter;
+                if ($optimise) {
+                    $model = model('VodSearch');
+                    $ids = $model->getResultIdList($word, $field, $multiple);
+                    if (count($ids) <= $model->maxIdCount) {
+                        self::restrictIds($where, $ids);
+                        continue;
+                    }
+                }
+                $where[$field] = $like;
             }
-            // 同一排序和条数的普通列表仍需完整记录，不能共享结果缓存。
-            $where_cache['fields'] = $field;
-        }
-
-        $cach_name = $GLOBALS['config']['app']['cache_flag']. '_' .md5('vod_listcache_scores_'.http_build_query($where_cache).'_'.$order.'_'.$page.'_'.$num.'_'.$start.'_'.$pageurl);
-        $res = Cache::get($cach_name);
-        if(empty($cachetime)){
-            $cachetime = $GLOBALS['config']['app']['cache_time'];
-        }
-        if($GLOBALS['config']['app']['cache_core']==0 || empty($res)) {
-            $res = $this->listData($where, $order, $page, $num, $start,$field,1, $totalshow, $bind);
-            $res['list'] = self::withPublicScores($res['list']);
-            if($GLOBALS['config']['app']['cache_core']==1) {
-                Cache::set($cach_name, $res, $cachetime);
+            if ($exact !== null) {
+                self::restrictIds($where, self::actorIds($exact));
             }
-        }
+            $query = new VodListQuery($where);
+            $total = 0;
+            if ($totalshow) {
+                // 筛选条件相同的页和排序复用精确统计，不为计数联表。
+                $total = VodListCache::remember('count:vod:' . serialize($where), 120, [$query, 'count']);
+            }
+            $offset = ($page - 1) * $num + $start;
+            if ($totalshow && $total <= 1000 && ($search || isset($where['vod_area']) || isset($where['vod_lang'])
+                || isset($where['vod_year']) || isset($where['vod_letter']))) {
+                $query->narrowCandidates();
+            }
+            $ids = $query->publicIds($by, $order, $rank, (bool)$totalshow, $offset, $num);
+            $rows = self::withPublicScores($query->rows($ids, self::LIST_FIELDS, $by));
+            return $this->listResult($rows, $page, $num, $total, true);
+        });
         $res['pageurl'] = $pageurl;
         $res['half'] = $half;
-
+        if ($show) {
+            $res['pagecount'] = min(self::SHOW_PAGES, $res['pagecount']);
+        }
         return $res;
+    }
+
+    public static function validShowFilters(array $param): bool
+    {
+        if (($param['page'] ?? 1) > self::SHOW_PAGES || substr_count($param['ids'] ?? '', ',') >= 100) {
+            return false;
+        }
+        $year = $param['year'] ?? '';
+        if (strlen($year) === 9 && abs((int)substr($year, 5) - (int)substr($year, 0, 4)) > 100) {
+            return false;
+        }
+        foreach (['area','lang','letter','class','tag','state','version','actor','director','name','wd'] as $field) {
+            if (substr_count($param[$field] ?? '', ',') > 9) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public function infoData($where,$field='*',$cache=0)
@@ -926,7 +767,7 @@ class Vod extends Base {
 
     public function delData($where)
     {
-        $list = $this->listData($where,'',1,9999);
+        $list = $this->listData($where, '', 1, 9999, 0, 'vod_id,type_id,vod_name,vod_en,vod_time,vod_pic,vod_pic_thumb,vod_pic_slide', 1, 0);
         if($list['code'] !==1){
             return ['code'=>1001,'msg'=>lang('del_err').'：'.$this->getError() ];
         }

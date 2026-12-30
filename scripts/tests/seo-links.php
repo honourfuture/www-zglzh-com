@@ -70,10 +70,17 @@ webCheck(!$links->blocks('show', ['type_id'=>20,'filters'=>$filters]), '不应�
 $deep = $links->blocks('show', ['type_id'=>20, 'ids'=>[99], 'filters'=>['page'=>3]]);
 webCheck(labels($deep, '相关热搜') === ['影片99播放线路'] && count(labels($deep, '相关片单')) === 1
     && !$links->blocks('show', ['type_id'=>20,'ids'=>[]]), '筛选页应以此页真实影片进行反查');
+Db::execute("UPDATE $vod SET vod_lang='日语' WHERE vod_id=180");
+$late = $links->blocks('show', ['type_id'=>20, 'ids'=>range(1,180), 'filters'=>['lang'=>'日语']]);
+webCheck(labels($late, '相关片单') === ['动作 & 电影1'], '分批读取影片后应保留第二批独有的匹配');
 
 $film = ['vod_id'=>1, 'type_id'=>20];
 $play = $links->blocks('play', $film);
-webCheck(labels($play, '本片其他看点') === ['影片1播放线路','影片1剧情介绍'] && count(labels($play, '本片标签')) === 2, '播放入口');
+// 两个位置只固定首位，末位在本片的另两个意图间按北京时间日期轮换。
+$other = labels($play, '本片其他看点');
+webCheck(count($other) === 2 && $other[0] === '影片1播放线路'
+    && in_array($other[1], ['影片1剧情介绍','影片1选片指南'], true)
+    && $play === $links->blocks('play', $film) && count(labels($play, '本片标签')) === 2, '播放入口');
 $own = ['影片1播放线路'=>'/kw/' . sha1('1/watch') . '.html', '外站'=>'https://example.org/'];
 $detail = $links->blocks('detail', $film + ['own'=>$own]);
 webCheck(labels($detail, '本片其他看点') === ['影片1播放线路'], '未复用本片词或接受非站内地址');

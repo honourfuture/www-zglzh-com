@@ -264,17 +264,25 @@ final class TagCandidates
             }
             foreach (array_chunk(array_keys($ids), 64) as $chunk) {
                 $in = implode(',', $chunk);
-                $rows = $s->db->query("SELECT vod_id,vod_play_from,vod_play_url FROM $s->vod WHERE vod_id IN ($in) ORDER BY vod_id");
+                $rows = $s->db->query("SELECT vod_id,vod_play_from,vod_play_url FROM $s->vod WHERE vod_id IN ($in)");
+                $playable = [];
                 while ($v = $rows->fetch()) {
                     ++$checked;
                     if (MoviePlayback::sources($v, $players, true)) {
-                        foreach ($ids[$v['vod_id']] as $slug=>$root) {
-                            ++$raw[$slug];
-                            $work = $works[$v['vod_id']];
-                            $matches[$slug][$work] = $matches[$slug][$work] ?? $root;
-                            if ($records !== null && !isset($records[$slug][$work])) {
-                                $records[$slug][$work] = $evidence[$v['vod_id']] + ['source'=>hash('sha256', Store::json($v))];
-                            }
+                        $playable[$v['vod_id']] = $records === null ? true : hash('sha256', Store::json($v));
+                    }
+                }
+                // 只保留可播标记或指纹，按前一批主键顺序选取去重代表，不让播放串参与排序。
+                foreach ($chunk as $id) {
+                    if (!isset($playable[$id])) {
+                        continue;
+                    }
+                    foreach ($ids[$id] as $slug=>$root) {
+                        ++$raw[$slug];
+                        $work = $works[$id];
+                        $matches[$slug][$work] = $matches[$slug][$work] ?? $root;
+                        if ($records !== null && !isset($records[$slug][$work])) {
+                            $records[$slug][$work] = $evidence[$id] + ['source'=>$playable[$id]];
                         }
                     }
                 }

@@ -610,7 +610,7 @@ class Maccms extends Taglib {
         $parse .= '$__TAG__ = \'' . json_encode($tag) . '\';';
         $parse .= '$__LIST__ = model("Vod")->listCacheData($__TAG__);';
         if($tag['paging']=='yes'){
-            $parse .= '$__PAGING__ = mac_page_param($__LIST__[\'total\'],$__LIST__[\'limit\'],$__LIST__[\'page\'],$__LIST__[\'pageurl\'],$__LIST__[\'half\']);';
+            $parse .= '$__PAGING__ = mac_page_param($__LIST__[\'total\'],$__LIST__[\'limit\'],$__LIST__[\'page\'],$__LIST__[\'pageurl\'],$__LIST__[\'half\'],$__LIST__[\'pagecount\']);';
         }
         $parse .= ' ?>';
         $parse .= '{volist name="__LIST__[\'list\']" id="'.$tag['id'].'" key="'.$tag['key'].'"';

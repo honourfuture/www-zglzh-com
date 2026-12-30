@@ -73,7 +73,8 @@ class Urlsend extends Base
                 $col = 'vod';
                 $order = 'vod_id asc';
                 $fun = 'mac_url_vod_detail';
-                $res = model('Vod')->listData($where,$order,$this->_param['page'],$this->_param['limit']);
+                $res = model('Vod')->listData($where,$order,$this->_param['page'],$this->_param['limit'],0,
+                    'vod_id,vod_name,vod_en,vod_time,type_id,type_id_1');
                 break;
             case 2:
                 $where['art_status'] = ['eq',1];

@@ -26,6 +26,7 @@ class Vod extends Base
 
     public function show()
     {
+        $this->checkShowFilters();
         $this->check_show();
         $info = $this->label_type();
         return $this->label_fetch( mac_tpl_fetch('vod',$info['type_tpl_list'],'show') );
@@ -33,10 +34,18 @@ class Vod extends Base
 
     public function ajax_show()
     {
+        $this->checkShowFilters();
         $this->check_ajax();
         $this->check_show(1);
         $info = $this->label_type();
         return $this->label_fetch('vod/ajax_show');
+    }
+
+    private function checkShowFilters()
+    {
+        if (!\app\common\model\Vod::validShowFilters(mac_param_url())) {
+            abort(404, lang('page_not_found'));
+        }
     }
 
     public function search()

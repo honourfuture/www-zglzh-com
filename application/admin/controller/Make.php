@@ -731,7 +731,8 @@ class Make extends Base
             $res = model('Art')->listData($where, $order, $start, $GLOBALS['config']['app']['makesize']);
         }
         else{
-            $res = model('Vod')->listData($where, $order, $start, $GLOBALS['config']['app']['makesize']);
+            // 生成详情需要完整单页数据，页数已由上方 countData 计算。
+            $res = model('Vod')->listData($where, $order, $start, $GLOBALS['config']['app']['makesize'], 0, '*', 1, 0);
             $res['list'] = \app\common\model\Vod::withPublicScores($res['list']);
         }
 

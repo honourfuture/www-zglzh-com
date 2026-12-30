@@ -40,15 +40,34 @@ final class Proofread
                 $append("$published ORDER BY $field DESC,vod_id DESC LIMIT 2000");
             }
         }
-        $bad = "(vod_year NOT REGEXP '^[1-9][0-9]{3}$' OR vod_score IN (0,1) OR TRIM(vod_actor)=''
-            OR TRIM(vod_content)='' OR TRIM(vod_blurb)='')";
-        if ($scope !== 'hot') {
-            $append("$published AND vod_year IN ('2024','2025','2026') ORDER BY $bad DESC,vod_id");
+        if ($scope === 'hot') {
+            return array_keys($ids);
         }
-        if ($scope === 'all') {
-            $append("SELECT vod_id FROM $s->vod ORDER BY $bad DESC,vod_id");
+
+        // recent / all 共用一次主键扫描。只传年份和缺项标记，不在库内按正文表达式全表排序。
+        // 先保留上面的热门队列，再按近期缺项、近期完整、其余缺项、其余完整分别追加，组内 ID 升序。
+        $recent = "vod_status=1 AND vod_year IN ('2024','2025','2026')";
+        $filter = $scope === 'recent' ? " AND $recent" : '';
+        $buckets = [[], [], [], []];
+        $last = 0;
+        $end = (int)$s->db->query("SELECT MAX(vod_id) FROM $s->vod")->fetchColumn();
+        while ($last < $end) {
+            $rows = $s->db->query("SELECT vod_id,vod_year,($recent) AS is_recent,
+                (vod_score IN (0,1) OR TRIM(vod_actor)='' OR TRIM(vod_blurb)='' OR TRIM(vod_content)='') AS missing_data
+                FROM $s->vod FORCE INDEX (PRIMARY) WHERE vod_id>$last AND vod_id<=$end$filter
+                ORDER BY vod_id LIMIT 1000")->fetchAll();
+            if (!$rows) {
+                break;
+            }
+            foreach ($rows as $row) {
+                $last = (int)$row['vod_id'];
+                if (!isset($ids[$last])) {
+                    $bad = $row['missing_data'] || !preg_match('/^[1-9][0-9]{3}$/D', $row['vod_year']);
+                    $buckets[($row['is_recent'] ? 0 : 2) + ($bad ? 0 : 1)][] = $last;
+                }
+            }
         }
-        return array_keys($ids);
+        return array_merge(array_keys($ids), ...$buckets);
     }
 
     private static function save(string $path, array $data): void

@@ -18,7 +18,14 @@
         <div class="container">
             <div class="hl-row-box">
                 <div class="hl-rb-vod clearfix">
-                   {maccms:vod num="36" paging="yes" half="3" pageurl="vod/show" type="current" order="desc" by="time"}{/maccms:vod}
+                    {php}
+                    $showResults = model('Vod')->listCacheData([
+                        'num'=>36, 'paging'=>'yes', 'half'=>3, 'pageurl'=>'vod/show',
+                        'type'=>'current', 'order'=>'desc', 'by'=>'time',
+                    ]);
+                    $__PAGING__ = mac_page_param($showResults['total'], $showResults['limit'], $showResults['page'],
+                        $showResults['pageurl'], $showResults['half'], $showResults['pagecount']);
+                    {/php}
                     <div class="hl-rb-head hl-head-page clearfix">
                         <div class="hl-rb-title hl-site-tabs hl-site-tits hl-text-site">
                             <a {if condition="$param.by eq '' || $param.by eq 'time'"}class="active" {/if}href="{:mac_url_type($obj,['area'=>$param['area'],'lang'=>$param['lang'],'year'=>$param['year'],'level'=>$param['level'],'letter'=>$param['letter'],'state'=>$param['state'],'tag'=>$param['tag'],'class'=>$param['class'],'order'=>$param['order'],'by'=>'time' ],'show')}">按最新</a>
@@ -36,12 +43,12 @@
                         <div class="hl-list-wrap{if in_array($obj.type_id, explode(',',$id))} hl-wide-wrap{/if}">
                             <ul class="hl-vod-list{if in_array($obj.type_id, explode(',',$id))} hl-wide-list{/if} clearfix">
                             {php}$seoPageIds = [];{/php}
-                            {maccms:vod num="36" paging="yes" half="3" pageurl="vod/show" type="current" order="desc" by="time"}
+                            {volist name="showResults.list" id="vo" key="key"}
                                 {php}$seoPageIds[] = (int)$vo['vod_id'];{/php}
                                 <li class="hl-list-item{if in_array($obj.type_id, explode(',',$id))} hl-col-xs-6{else/} hl-col-xs-4{/if} hl-col-sm-3 hl-col-md-20w hl-col-lg-2">
                                 {include file="widget/vod-item"}
                                 </li>
-                            {/maccms:vod}
+                            {/volist}
                             </ul>
                             {include file="widget/page"}
                             {empty name="$__PAGING__.record_total"}
