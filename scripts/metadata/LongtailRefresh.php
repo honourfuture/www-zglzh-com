@@ -5,6 +5,27 @@ use RuntimeException;
 
 final class LongtailRefresh
 {
+    private static function indexHost(): string
+    {
+        $host = getenv('VOD_INDEX_HOST');
+        if ($host === false || $host === '') {
+            return 'www.zgglzh.com';
+        }
+        // URL 与 RESOLVE 共用纯主机名，禁止覆盖协议、端口、解析地址或任务路径。
+        if (!preg_match('~^[a-z0-9.-]+\.[a-z][a-z0-9-]*$~iD', $host)
+            || !filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+            throw new RuntimeException('VOD_INDEX_HOST 仅允许填写站点域名，不含协议、端口和路径');
+        }
+        return strtolower($host);
+    }
+
+    /** 迁移期间兼容新旧主站和移动站，额外配置只匹配指定主机。 */
+    public static function cachePagePattern(string $prefix, string $flag): string
+    {
+        return preg_quote($prefix, '~') . '(?i:(?:(?:www|m)\.)?(?:zglzh|zgglzh)\.com|'
+            . preg_quote(self::indexHost(), '~') . ')(?::[0-9]+)?_[01]_' . preg_quote($flag, '~') . '_';
+    }
+
     public static function refresh(?callable $selectKeys = null, bool $rebuild = true): array
     {
         $root = dirname(__DIR__, 2);
@@ -47,16 +68,27 @@ final class LongtailRefresh
         return self::purge($redis, (string)($app['cache_flag'] ?? ''), $cache['prefix'] ?? '', $selectKeys);
     }
 
+    private static function keyPattern(string $prefix, string $flag, bool $includeVodData): string
+    {
+        $vodData = $includeVodData ? '[a-f0-9]{32}$|vod_detail_[0-9]*_[^&]*$|' : '';
+        return '~^(?:' . preg_quote($prefix . $flag . '_', '~')
+            . '(?:' . $vodData . 'seo_links_[0-9]+_[a-f0-9]{32}$)'
+            . '|' . self::cachePagePattern($prefix, $flag)
+            . '(?:index/index|vod/(?:index|type|show|detail|play|search)|kw/(?:index|hub)|tag/(?:index|detail)|rss/(?:index|baidu|google))_)~D';
+    }
+
+    /** 只改电影词时，模板渲染的整页和内链需要失效，原始影片详情和列表数据可以复用。 */
+    public static function movieKeys(array $keys, string $flag, string $prefix): array
+    {
+        return array_values(preg_grep(self::keyPattern($prefix, $flag, false), $keys));
+    }
+
     public static function purge($redis, string $flag, string $prefix, ?callable $selectKeys = null): int
     {
         if (!preg_match('/^[a-zA-Z0-9_.-]+$/D', $flag)) {
             throw new RuntimeException('cache_flag 为空或包含非法字符，拒绝清缓存');
         }
-        // 列表和详情数据键只有站点标识。整页键额外限定主站和移动站的 Host。
-        $tag = preg_quote($flag, '~');
-        $pattern = '~^' . preg_quote($prefix, '~') . '(?:' . $tag . '_(?:[a-f0-9]{32}$|vod_detail_[0-9]*_[^&]*$|seo_links_[0-9]+_[a-f0-9]{32}$)'
-            . '|(?i:(?:(?:www|m)\.)?zglzh\.com)(?::[0-9]+)?_[01]_' . $tag
-            . '_(?:index/index|vod/(?:index|type|show|detail|play|search)|kw/(?:index|hub)|tag/(?:index|detail)|rss/(?:index|baidu|google))_)~D';
+        $pattern = $selectKeys ? null : self::keyPattern($prefix, $flag, true);
         $cursor = '0';
         $deleted = 0;
         do {
@@ -80,10 +112,11 @@ final class LongtailRefresh
 
     public static function rebuild(string $index, callable $transport = null): void
     {
+        $host = self::indexHost();
         $options = [
-            CURLOPT_URL=>'https://www.zglzh.com/api.php/timming/index?name=bb&enforce=1',
+            CURLOPT_URL=>"https://{$host}/api.php/timming/index?name=bb&enforce=1",
             // 直连本机 Nginx，保留站点域名用于 Host、SNI 与证书校验。
-            CURLOPT_RESOLVE=>['www.zglzh.com:443:127.0.0.1'], CURLOPT_IPRESOLVE=>CURL_IPRESOLVE_V4,
+            CURLOPT_RESOLVE=>["{$host}:443:127.0.0.1"], CURLOPT_IPRESOLVE=>CURL_IPRESOLVE_V4,
             CURLOPT_PROXY=>'', CURLOPT_NOPROXY=>'*',
             CURLOPT_USERAGENT=>'Zglzh-Scheduler/1.0', CURLOPT_RETURNTRANSFER=>true,
             CURLOPT_CONNECTTIMEOUT=>5, CURLOPT_TIMEOUT=>90, CURLOPT_MAXFILESIZE=>65536,

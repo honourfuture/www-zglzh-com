@@ -78,7 +78,7 @@ try {
         vod_status,vod_douban_id,vod_douban_score,vod_content,vod_play_from,vod_play_url,vod_down_url,vod_plot_name,vod_plot_detail)
         VALUES (?,?,?,'2024',?,?,?,1,?,?,'测试剧情','lzm3u8',?,'','','')");
     $groups = [[17,'香港','动作'],[2,'中国大陆','悬疑'],[3,'','音乐'],[4,'大陆','奇幻'],
-        [1,'韩国','犯罪'],[2,'英国','犯罪'],[3,'','综艺'],[4,'日本','运动']];
+        [1,'韩国','犯罪'],[2,'英国','犯罪'],[3,'','综艺'],[4,'日本','运动'],[1,'美国','科幻']];
     foreach ($groups as $index=>[$type,$area,$genre]) {
         foreach (range(1, 7) as $n) {
             $id = $index * 10 + $n;
@@ -100,12 +100,19 @@ try {
     checkPool(strpos($run([], 1)['error'], '任务运行中') !== false, '未使用同步锁');
     unset($lock);
     $db->exec(str_replace('mac_vod_longtail', $longtail, file_get_contents("$root/docs/sql/2026-12-26-movie-longtail.sql")));
+    // 规范化后冲突的主词、历史别名均放在第二页，确保游标跨过整页无命中词。
+    $db->exec("INSERT INTO $longtail (vod_id,keyword,slug,intent,source,score,batch_id,created_at,updated_at)
+        SELECT a.vod_id,CONCAT('占位词',b.vod_id),SHA1(CONCAT(a.vod_id,'/',b.vod_id)),
+            'watch','template',1,'filler',NOW(),NOW() FROM $vod a CROSS JOIN $vod b LIMIT 1000");
     $db->exec("INSERT INTO $longtail (vod_id,keyword,slug,intent,source,score,batch_id,created_at,updated_at)
         VALUES (1,'香港 动作电影',SHA1('manual'),'watch','manual',10,'manual',NOW(),NOW())");
     $preview = $run(['--dry-run','--limit=8']);
     checkPool($preview['active'] === 7 && $preview['tags']['hongkong-action-movies']['decision'] === 'longtail_conflict',
         '标签主词占用已启用的人工长尾词');
-    $db->exec("UPDATE $longtail SET status=0");
+    $db->exec("UPDATE $longtail SET word_key='香港动作电影' WHERE source='manual'");
+    checkPool($run(['--dry-run','--limit=8'])['active'] === 7, '规范词索引未阻止标签冲突');
+    $db->exec("UPDATE $longtail SET word_key=NULL WHERE source='manual'");
+    $db->exec("UPDATE $longtail SET status=0 WHERE source='manual'");
     $db->exec("CREATE TABLE $signal (signal_vod_id INT PRIMARY KEY,tmdb_score DECIMAL(3,1),rank_week INT,rank_popular INT)");
     $db->exec("INSERT INTO $signal VALUES (1,0,100,0),(2,0,0,200),(3,0,0,100)");
     $first = $run($publish);
@@ -212,7 +219,7 @@ try {
     $overlap['aliases'] = ['待审动作影单','待审动作港片','待审香港功夫片'];
     file_put_contents($custom, Store::json([$overlap]));
     checkPool($run(["--input=$custom"])['tags']['test-hong-kong']['decision'] === 'merge', '与既有集合重叠的片单应待审合并');
-    $db->exec("UPDATE $longtail SET keyword='香港 动作片',status=1");
+    $db->exec("UPDATE $longtail SET keyword='香港 动作片',status=1 WHERE source='manual'");
     $db->exec("UPDATE $vod SET vod_pwd_play='hidden' WHERE vod_id=1");
     $thin = $run(['--publish','--limit=1']);
     checkPool($thin['active'] === 0 && $scalar("SELECT status FROM $page WHERE tag_id=1") == 3
@@ -225,7 +232,7 @@ try {
         && $snapshot() === $changed && $refreshes === $calls, '恢复历史别名时占用已启用的长尾词');
     $review = $run(['--publish','--limit=1']);
     checkPool($review['active'] === 0 && $review['changes'] === 1 && $review['tags']['hongkong-action-movies']['decision'] === 'longtail_conflict'
-        && $scalar("SELECT keyword FROM $longtail WHERE status=1") === '香港 动作片' && !$scalar("SELECT COUNT(*) FROM $alias"),
+        && $scalar("SELECT keyword FROM $longtail WHERE status=1 AND source='manual'") === '香港 动作片' && !$scalar("SELECT COUNT(*) FROM $alias"),
         '标签重新发布时覆盖已启用长尾词');
     $run(['--rollback=' . $review['batch_id']]);
     $db->exec("UPDATE $longtail SET status=0");
@@ -233,7 +240,24 @@ try {
     checkPool($run(['--rollback=' . $thin['batch_id']], 2)['reason'] === 'rollback_incomplete', '整批审计缺失未按冲突处理');
     $db->prepare("UPDATE $audit SET target='tag_page' WHERE batch_id=?")->execute([$thin['batch_id']]);
     $run(['--rollback=' . $thin['batch_id']]);
-    echo "PASS TagPool dry-run, P1 caps, lock, rank versions, snapshots, rollback conflicts, refresh retry and partial import\n";
+
+    checkPool($run($publish)['active'] === 8, '重新开放 P1 失败');
+    $ninth = 'american-sci-fi-movies';
+    file_put_contents($custom, Store::json([array_column($source, null, 'slug')[$ninth]]));
+    $input = "--input=$custom";
+    $run([$input, '--limit=101'], 1);
+    checkPool($run([$input, '--limit=8'])['tags'][$ninth]['decision'] === 'limit', '站外稿绕过了全站总量限制');
+    $preview = $run([$input, '--limit=9', '--dry-run']);
+    checkPool($preview['active'] === 9 && $run([$input, '--limit=100'])['active'] === 9, '站外稿扩容预览失败');
+    $run([$input, '--publish', '--limit=9'], 1);
+    $run([$input, '--publish', '--limit=9', '--sha256=' . str_repeat('0', 64)], 1);
+    checkPool($scalar("SELECT COUNT(*) FROM $page WHERE status=1") == 8, '预览或缺少有效摘要时已扩容');
+    $extra = $run([$input, '--publish', '--limit=9', '--sha256=' . $preview['input_sha256']]);
+    checkPool($extra['committed'] && $extra['changes'] === 1 && $scalar("SELECT COUNT(*) FROM $page WHERE status=1") == 9
+        && !$run($publish)['changes'], '站外稿未能单独发布第九页或内置任务误撤已发布页');
+    $run(['--rollback=' . $extra['batch_id']]);
+    checkPool($scalar("SELECT COUNT(*) FROM $page WHERE status=1") == 8, '站外稿扩容回滚影响其他标签');
+    echo "PASS TagPool dry-run, P1 and custom caps, paged longtail conflicts, lock, rank versions, snapshots, rollback and refresh retry\n";
 } finally {
     foreach (['vod_tag_page','vod_tag_map','vod_tag_alias','vod_longtail','vod_audit','vod_signal','vod','group','type'] as $name) {
         $db->exec("DROP TABLE IF EXISTS $prefix$name");

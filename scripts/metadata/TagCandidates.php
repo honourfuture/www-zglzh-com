@@ -155,7 +155,7 @@ final class TagCandidates
         }
     }
 
-    public static function roots(Store $s): array
+    public static function roots(Store $s, bool $moviesOnly = false): array
     {
         // CLI 只用静态筛选函数。直接引入类定义，避免启动 HTTP 配置、异常日志或站点缓存。
         $root = dirname(__DIR__, 2);
@@ -176,6 +176,9 @@ final class TagCandidates
         $types = $s->db->query("SELECT type_id,type_mid,type_pid,type_name,type_status FROM $s->type WHERE type_mid=1")->fetchAll();
         $types = array_column($types, null, 'type_id');
         foreach ([1=>'电影', 2=>'电视剧', 3=>'综艺', 4=>'动漫'] as $id=>$name) {
+            if ($moviesOnly && $id !== 1) {
+                continue;
+            }
             if (($types[$id]['type_name'] ?? '') !== $name || $types[$id]['type_pid'] || !$types[$id]['type_status']) {
                 throw new RuntimeException('四个启用根分类与配置不符，停止预检');
             }
@@ -194,6 +197,9 @@ final class TagCandidates
             $guest['group_popedom'] = json_decode($guest['group_popedom'], true, 32, JSON_THROW_ON_ERROR);
         }
         $roots = VideoTagRules::roots($types, $guest);
+        if ($moviesOnly) {
+            $roots = array_filter($roots, static function ($root) { return $root === 1; });
+        }
         if (!$roots) {
             throw new RuntimeException('没有同时允许游客访问详情和播放的分类');
         }

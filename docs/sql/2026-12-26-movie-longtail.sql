@@ -2,6 +2,7 @@ CREATE TABLE IF NOT EXISTS `mac_vod_longtail` (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     vod_id INT UNSIGNED NOT NULL,
     keyword VARCHAR(96) COLLATE utf8mb4_bin NOT NULL,
+    word_key VARCHAR(96) COLLATE utf8mb4_bin DEFAULT NULL,
     slug CHAR(40) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     intent ENUM('watch','info','combo') NOT NULL,
     source ENUM('template','suggest','manual') NOT NULL,
@@ -13,6 +14,7 @@ CREATE TABLE IF NOT EXISTS `mac_vod_longtail` (
     PRIMARY KEY (id),
     UNIQUE KEY vod_keyword (vod_id,keyword),
     UNIQUE KEY keyword_slug (slug),
+    UNIQUE KEY normal_word (word_key),
     KEY detail_order (vod_id,status,score,id),
     KEY home_order (status,score,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

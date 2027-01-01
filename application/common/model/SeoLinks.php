@@ -265,15 +265,13 @@ class SeoLinks extends Base
         $empty = !empty($context['empty']);
         $limit = $empty ? 6 : 4;
         $ids = array_filter(array_map('intval', $context['ids'] ?? []));
-        $word = LongtailWords::key(mb_substr((string)($context['word'] ?? ''), 0, 64, 'UTF-8'));
+        $word = LongtailWords::key(mb_substr((string)($context['word'] ?? ''), 0, 96, 'UTF-8'));
         if (!$empty && $ids) {
             $tags = self::byCount($model->forVideos($ids));
             $terms = $words->active([], $ids);
         } elseif ($empty && $word !== '') {
             $tag = $model->byWord($word);
-            $terms = array_filter($words->active(), static function ($row) use ($word) {
-                return LongtailWords::key($row['keyword']) === $word;
-            });
+            $terms = $words->byWord($word);
             if ($tag) {
                 $tags = [$tag];
                 if (!empty($tag['ids'])) {
@@ -314,14 +312,15 @@ class SeoLinks extends Base
                 }
             }
         } else {
-            $terms = model('VodLongtail')->active([], $slot === 'play' ? [$id] : []);
+            $words = model('VodLongtail');
+            $terms = $words->active([], [$id]);
             $own = self::terms(array_filter($terms, static function ($row) use ($id, $context) {
                 return (int)$row['vod_id'] === $id && $row['slug'] !== ($context['exclude_slug'] ?? '');
             }), true);
         }
         self::add($blocks, '本片其他看点', $own, $slot === 'detail' ? 3 : 2, $seed);
         if ($slot === 'kw') {
-            $other = array_filter($terms, static function ($row) use ($id) {
+            $other = array_filter($words->active(), static function ($row) use ($id) {
                 return (int)$row['vod_id'] !== $id;
             });
             $near = [];
@@ -339,6 +338,14 @@ class SeoLinks extends Base
                     $second[] = $row;
                 }
             }
+            if (count(self::terms(array_merge($first, $second))) < 6) {
+                // 全站热门内同标签和同类作品不足时，只向本类补查。
+                foreach ($words->active([], [], [$type]) as $row) {
+                    if ((int)$row['vod_id'] !== $id) {
+                        $second[] = $row;
+                    }
+                }
+            }
             self::add($blocks, '同类热搜', self::terms(array_merge($first, $second)), 6, $seed);
         } else {
             $others = array_diff_key($model->active(), $hits);
@@ -353,14 +360,15 @@ class SeoLinks extends Base
         $id = (int)$context['tag']['tag_id'];
         $ids = array_fill_keys($context['ids'], true);
         $model = model('VodTagPage');
-        $terms = model('VodLongtail')->active();
+        // 深页成员可能不在全站热门中。先查本页，再从活动版本匹配的热门作品中补位。
+        $words = model('VodLongtail');
+        $first = $ids ? $words->active([], array_keys($ids)) : [];
+        $terms = $words->active();
         $members = $terms ? $model->forVideos(array_unique(array_column($terms, 'vod_id'))) : [];
         $other = array_fill_keys($members[$id]['ids'] ?? [], true);
-        $first = $second = $blocks = [];
+        $second = $blocks = [];
         foreach ($terms as $term) {
-            if (isset($ids[$term['vod_id']])) {
-                $first[] = $term;
-            } elseif (isset($other[$term['vod_id']])) {
+            if (!isset($ids[$term['vod_id']]) && isset($other[$term['vod_id']])) {
                 $second[] = $term;
             }
         }

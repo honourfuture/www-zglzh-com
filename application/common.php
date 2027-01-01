@@ -2464,7 +2464,10 @@ function mac_canonical_url($path = null)
         $segment = rawurlencode(rawurldecode($segment));
     }
     unset($segment);
-    return 'https://www.zglzh.com' . implode('/', $segments);
+    // 仅信任站点配置中的正式域名，保留原站默认值，不使用请求 Host。
+    $host = strtolower(trim((string)($GLOBALS['config']['site']['site_url'] ?? '')));
+    $host = $host === 'www.zgglzh.com' ? $host : 'www.zglzh.com';
+    return 'https://' . $host . implode('/', $segments);
 }
 
 function mac_url_page($url,$num)

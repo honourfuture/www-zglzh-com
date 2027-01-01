@@ -112,9 +112,12 @@ final class TagPool
         return $rows;
     }
 
-    // 单片词可能早于标签上线。沿用同一规范化规则，不能用新标签或历史别名抢占其查询。
-    private function longtailKeys(): array
+    // 与长尾发布器共用 Store 互斥锁。按主键只读分页，在 PHP 规范化后仅保留本批命中词。
+    private function longtailKeys(array $wanted): array
     {
+        if (!$wanted) {
+            return [];
+        }
         $db = $this->s->db;
         $table = $this->s->vod . '_longtail';
         $probe = $db->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');
@@ -122,9 +125,46 @@ final class TagPool
         if (!$probe->fetchColumn()) {
             return [];
         }
-        $lock = $db->inTransaction() ? ' FOR UPDATE' : '';
-        $words = $db->query("SELECT keyword FROM $table WHERE status=1$lock")->fetchAll(PDO::FETCH_COLUMN);
-        return array_fill_keys(array_map([MovieKeywords::class, 'key'], $words), true);
+        $cursor = 0;
+        $hits = [];
+        $legacy = '';
+        $column = $db->prepare("SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
+            AND table_name=? AND column_name='word_key'");
+        $column->execute([$table]);
+        if ($column->fetchColumn()) {
+            foreach (array_chunk(array_keys($wanted), 500) as $chunk) {
+                $keys = implode(',', array_fill(0, count($chunk), '?'));
+                $lookup = $db->prepare("SELECT word_key FROM $table WHERE status=1 AND word_key IN ($keys)");
+                $lookup->execute($chunk);
+                $hits += array_fill_keys($lookup->fetchAll(PDO::FETCH_COLUMN), true);
+            }
+            $legacy = 'word_key IS NULL AND';
+        }
+        $read = $db->prepare("SELECT id,keyword FROM $table
+            WHERE $legacy id>? AND status=1 ORDER BY id LIMIT 1000");
+        do {
+            $read->execute([$cursor]);
+            $rows = $read->fetchAll(PDO::FETCH_KEY_PAIR);
+            foreach ($rows as $cursor=>$word) {
+                $key = MovieKeywords::key($word);
+                if (isset($wanted[$key])) {
+                    $hits[$key] = true;
+                }
+            }
+        } while (count($rows) === 1000 && count($hits) < count($wanted));
+        return $hits;
+    }
+
+    // 实写和撤回都按即将生效的别名检查，撤回时不能拿现有别名代替历史别名。
+    private function hasLongtailConflict(array $snapshots): bool
+    {
+        $wanted = [];
+        foreach ($snapshots as $snapshot) {
+            foreach ($snapshot['words'] as $word) {
+                $wanted[$word['word_key']] = true;
+            }
+        }
+        return (bool)$this->longtailKeys($wanted);
     }
 
     private static function digest(array $tag, int $status, string $reason, array $rows): string
@@ -168,8 +208,13 @@ final class TagPool
 
     private function plan(array $tags, array $records, array $before, int $limit, array &$report): array
     {
-        $owners = $changes = [];
-        $reserved = $this->longtailKeys();
+        $owners = $changes = $wanted = [];
+        foreach ($tags as $tag) {
+            foreach (array_merge([$tag['tag_name']], $tag['aliases']) as $word) {
+                $wanted[MovieKeywords::key($word)] = true;
+            }
+        }
+        $reserved = $this->longtailKeys($wanted);
         $active = 0;
         foreach ($before as $slug=>$old) {
             $active += (int)($old['page']['status'] === '1');
@@ -337,19 +382,16 @@ final class TagPool
             if ($this->snapshot(true) !== $before) {
                 throw new RuntimeException('标签或别名并发变化，已停止发布');
             }
-            $reserved = $this->longtailKeys();
             foreach ($changes as $slug=>$change) {
                 $this->switchPage($change, $before[$slug]['page'] ?? [], date('Y-m-d H:i:s', $now));
             }
             $after = $this->snapshot();
+            if ($this->hasLongtailConflict(array_intersect_key($after, $changes))) {
+                throw new RuntimeException('长尾词归属并发变化，已停止发布');
+            }
             $audit = $s->db->prepare("INSERT INTO $s->audit
                 (batch_id,vod_id,target,before_json,after_json,evidence_json,state) VALUES (?,0,'tag_page',?,?,?,'pending')");
             foreach ($changes as $slug=>$change) {
-                foreach ($after[$slug]['words'] as $word) {
-                    if (isset($reserved[$word['word_key']])) {
-                        throw new RuntimeException('长尾词归属并发变化，已停止发布');
-                    }
-                }
                 if ($this->mapping($after[$slug]['page']) !== $change['rows']) {
                     throw new RuntimeException('新版本映射或名次不完整');
                 }
@@ -448,7 +490,6 @@ final class TagPool
             return $this->conflict('rollback_order');
         }
         $pages = $this->snapshot(!$s->dry);
-        $reserved = $this->longtailKeys();
         $owners = $restore = $expected = [];
         foreach ($pages as $slug=>$snapshot) {
             if ($snapshot['page']['batch_id'] === $batch) {
@@ -486,14 +527,14 @@ final class TagPool
                 return $this->conflict('rollback_ineligible');
             }
             foreach ($before['words'] as $word) {
-                if (isset($reserved[$word['word_key']])) {
-                    return $this->conflict('rollback_longtail');
-                }
                 if (($owners[$word['word_key']] ?? $slug) !== $slug) {
                     return $this->conflict('rollback_alias');
                 }
             }
             $restore[$slug] = $before;
+        }
+        if ($this->hasLongtailConflict($restore)) {
+            return $this->conflict('rollback_longtail');
         }
         if (!$s->dry) {
             foreach ($restore as $snapshot) {

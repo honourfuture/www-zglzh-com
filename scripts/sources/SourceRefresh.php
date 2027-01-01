@@ -84,8 +84,7 @@ final class SourceRefresh
     {
         return static function (array $keys, string $flag, string $prefix) use ($ids, $names, $pages, $collect): array {
             $site = preg_quote($prefix . $flag . '_', '~');
-            $host = preg_quote($prefix, '~') . '(?i:(?:(?:www|m)\.)?zglzh\.com)(?::[0-9]+)?_[01]_'
-                . preg_quote($flag, '~') . '_';
+            $host = LongtailRefresh::cachePagePattern($prefix, $flag);
             $matches = [];
             foreach ($keys as $key) {
                 if (preg_match("~^{$site}vod_detail_([0-9]*)(?:_(.*))?$~D", $key, $m)) {

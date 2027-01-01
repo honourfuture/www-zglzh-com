@@ -17,7 +17,7 @@ final class TagCommand
     private static function options(array $args): array
     {
         $rules = ['publish'=>'', 'dry-run'=>'', 'refresh-only'=>'', 'rollback'=>'[0-9]{14}-[0-9a-f]{12}',
-            'limit'=>'[1-8]', 'input'=>'(?!-).+', 'sha256'=>'[0-9a-f]{64}'];
+            'limit'=>'(?:[1-9][0-9]?|100)', 'input'=>'(?!-).+', 'sha256'=>'[0-9a-f]{64}'];
         $options = [];
         while ($args) {
             $arg = array_shift($args);
@@ -38,6 +38,9 @@ final class TagCommand
             || (isset($options['rollback']) && array_diff(array_keys($options), ['rollback','dry-run']))
             || (isset($options['refresh-only']) && count($options) !== 1)) {
             throw new RuntimeException('模式冲突，回滚仅可与 --dry-run 组合，--refresh-only 须单独执行');
+        }
+        if (!isset($options['input']) && (int)($options['limit'] ?? 0) > count(self::P1)) {
+            throw new RuntimeException('内置 P1 最多 8 页，扩容须指定站外 --input 并按预览摘要发布');
         }
         return $options;
     }

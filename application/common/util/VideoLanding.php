@@ -14,6 +14,9 @@ final class VideoLanding
     /** 仅供 Init 前台分支接线。保留现有 kw 目标，TP 去扩展名后匹配，控制器再核验原路径。 */
     public static function routes(string $path): array
     {
+        if ($path === 'rss/longtail.xml') {
+            return ['rss/longtail$'=>['rss/longtail', ['ext'=>'xml'], []]];
+        }
         // 错误后缀、保留名和多余路径也必须进入控制器，避免框架把第二段当作操作名。
         $fallback = ['merge_extra_vars'=>true];
         if ($path === 'kw' || strpos($path, 'kw/') === 0) {

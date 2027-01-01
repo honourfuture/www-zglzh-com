@@ -7,7 +7,7 @@ if (array_slice($argv, 1) === ['--help']) {
     echo "php scripts/sync-video-tags.php [--dry-run | --publish] [--limit=4] [--input=/path/to/tags.json] [--sha256=HASH]\n"
         . "php scripts/sync-video-tags.php --rollback=BATCH [--dry-run]\n"
         . "php scripts/sync-video-tags.php --refresh-only\n"
-        . "默认只读预览首批 4 页，P1 上限 8 页。站外自定义文件实写须提供预览的 input_sha256。\n";
+        . "默认只读预览首批 4 页，P1 上限 8 页。站外稿可指定 --limit=1–100（全站启用上限），实写须提供预览的 input_sha256。\n";
     exit;
 }
 umask(0077);

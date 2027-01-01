@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 复制到 /www/private/zglzh/，按站点任务用户安装。在 longtail.env 选择 P1 或旧电影模式。
+# 复制到 /www/private/zglzh/，按站点任务用户安装。在 longtail.env 启用 MOVIES 增量。
 set -euo pipefail
 umask 077
 private=/www/private/zglzh

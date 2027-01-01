@@ -10,6 +10,8 @@ use think\Db;
 class VodLongtail extends Base
 {
     protected $name = 'vod_longtail';
+    private const CANDIDATES = 192;
+    private const SITEMAP_SIZE = 500;
     private const TERM_FIELDS = 'id,slug,vod_id,keyword,intent,source,status,updated_at,score';
     private const CHECK_FIELDS = 'vod_id,type_id,vod_status,vod_lock,vod_copyright,vod_pwd,vod_pwd_play,vod_jumpurl,'
         . 'vod_play_from,vod_play_url,vod_remarks,vod_points,vod_points_play,vod_douban_score,vod_name,vod_year,'
@@ -204,48 +206,39 @@ class VodLongtail extends Base
         return true;
     }
 
-    // 游标按读取到的行推进，整批失效也不能让第 101 条以后消失。
-    private function batches(array $vodIds, int $size): \Generator
+    // 只允许限定结果集的前台查询。未安装长尾表时旧页面仍可使用。
+    private static function limited($query, int $limit): array
     {
-        $cursor = 0;
-        do {
-            try {
-                $query = Db::name('VodLongtail')->field(self::TERM_FIELDS)->where('status', 1)->where('id', '>', $cursor);
-                if ($vodIds) {
-                    $query->where('vod_id', 'in', array_map('intval', $vodIds));
-                }
-                $rows = $query->order('id ASC')->limit($size)->select();
-            } catch (\think\exception\PDOException $e) {
-                if ((int)($e->getData()['PDO Error Info']['Driver Error Code'] ?? 0) === 1146) {
-                    return;
-                }
-                throw $e;
+        try {
+            return $query->limit($limit)->select();
+        } catch (\think\exception\PDOException $e) {
+            if ((int)($e->getData()['PDO Error Info']['Driver Error Code'] ?? 0) === 1146) {
+                return [];
             }
-            if (!$rows) {
-                return;
-            }
-            $cursor = end($rows)['id'];
-            yield $rows;
-        } while (count($rows) === $size);
+            throw $e;
+        }
     }
 
-    private function visibleTerms(array $roots, array $vodIds, array $typeIds, int $size = 100): \Generator
+    private static function allowedTypes(array $roots = [], array $typeIds = []): array
     {
-        $allowed = null;
-        foreach ($this->batches($vodIds, $size) as $rows) {
-            if ($allowed === null) {
-                $allowed = [];
-                $types = model('Type')->getCache('type_list') ?: [];
-                foreach (self::playableTypes($types) as $id=>$type) {
-                    $root = self::root($types, (int)$id);
-                    if ($root && (!$roots || in_array($root, $roots)) && (!$typeIds || in_array($id, $typeIds))) {
-                        $allowed[$id] = $root;
-                    }
-                }
-                if (!$allowed) {
-                    return;
-                }
+        $allowed = [];
+        $types = model('Type')->getCache('type_list') ?: [];
+        foreach (self::playableTypes($types) as $id=>$type) {
+            $root = self::root($types, (int)$id);
+            if ($root && (!$roots || in_array($root, $roots)) && (!$typeIds || in_array($id, $typeIds))) {
+                $allowed[$id] = $root;
             }
+        }
+        return $allowed;
+    }
+
+    // 先限制候选再取播放串。第一批全部失效时仍复核余下候选。
+    private static function visibleTerms(array $candidates, array $allowed, int $size = 100): \Generator
+    {
+        if (!$allowed) {
+            return;
+        }
+        foreach (array_chunk($candidates, $size) as $rows) {
             $ids = array_unique(array_column($rows, 'vod_id'));
             $movies = Db::name('Vod')->field(self::CHECK_FIELDS)->where('vod_id', 'in', $ids)
                 ->where('type_id', 'in', array_keys($allowed))->select();
@@ -280,16 +273,65 @@ class VodLongtail extends Base
     public function hasVisible(): bool
     {
         // 与 P1 广场的四个分区一致。其他根下的合法旧词仍能通过原独立地址访问。
-        return $this->visibleTerms([1,2,3,4], [], [], 12)->valid();
+        $allowed = self::allowedTypes([1,2,3,4]);
+        if (!$allowed) {
+            return false;
+        }
+        $first = self::ranked([], [], 12);
+        if (self::visibleTerms($first, $allowed)->valid()) {
+            return true;
+        }
+        return count($first) === 12 && self::visibleTerms(array_slice(self::ranked([]), 12), $allowed)->valid();
+    }
+
+    private static function ranked(array $vodIds, array $types = [], int $limit = self::CANDIDATES): array
+    {
+        $query = Db::name('VodLongtail')->alias('t')->field('t.' . str_replace(',', ',t.', self::TERM_FIELDS))
+            ->where('t.status', 1)->order('t.score DESC,t.id DESC');
+        // 详情按 detail_order 等值取本片。首页按 home_order 取热门，频道须先限定子树。
+        if (count($vodIds) === 1) {
+            return self::limited($query->where('t.vod_id', (int)reset($vodIds)), 24);
+        }
+        if ($vodIds) {
+            $query->whereIn('t.vod_id', array_map('intval', $vodIds));
+        } elseif ($types) {
+            $query->join('__VOD__ v', 'v.vod_id=t.vod_id')->whereIn('v.type_id', $types)->where('v.vod_status', 1);
+        }
+        return self::limited($query, $limit);
     }
 
     public function active(array $roots = [], array $vodIds = [], array $typeIds = []): array
     {
-        $rows = iterator_to_array($this->visibleTerms($roots, $vodIds, $typeIds), false);
-        usort($rows, static function ($a, $b) {
-            return $b['score'] <=> $a['score'] ?: $b['id'] <=> $a['id'];
+        $allowed = self::allowedTypes($roots, $typeIds);
+        if (!$allowed) {
+            return [];
+        }
+        $rows = self::ranked($vodIds, $roots || $typeIds ? array_keys($allowed) : []);
+        return iterator_to_array(self::visibleTerms($rows, $allowed), false);
+    }
+
+    public function byWord(string $word): array
+    {
+        $key = LongtailWords::key($word);
+        if ($key === '' || mb_strlen($key, 'UTF-8') > 96) {
+            return [];
+        }
+        try {
+            $query = Db::name('VodLongtail')->field(self::TERM_FIELDS)->where('word_key', $key)
+                ->where('status', 1)->order('score DESC,id DESC');
+            $rows = self::limited($query, 12);
+        } catch (\think\exception\PDOException $e) {
+            // 旧站可先上 PHP，再迁移规范词列。其他 SQL 错误不能被吞掉。
+            if ((int)($e->getData()['PDO Error Info']['Driver Error Code'] ?? 0) !== 1054) {
+                throw $e;
+            }
+            $rows = [];
+        }
+        // 已有手工词和 P1 词可能没有 word_key，只补查有限热门候选。
+        $matches = array_filter($rows ?: self::ranked([]), static function ($row) use ($key) {
+            return LongtailWords::key($row['keyword']) === $key;
         });
-        return $rows;
+        return iterator_to_array(self::visibleTerms($matches, self::allowedTypes()), false);
     }
 
     private function popularLinks(array $rows, $exclude = 0, int $limit = 6)
@@ -318,13 +360,31 @@ class VodLongtail extends Base
         return $limit > 0 ? $this->popularLinks($this->active(), 0, $limit) : [];
     }
 
-    public function sitemap(bool $recent = false)
+    // 索引只读启用词的 ID 区间，跳过完全空缺的区间。下线不会导致其他分片整体移位。
+    public function sitemapPages(): array
     {
+        $query = Db::name('VodLongtail')->field('FLOOR((id-1)/' . self::SITEMAP_SIZE . ') + 1 AS shard')
+            ->where('status', 1)->group('shard')->order('shard ASC');
+        return array_column(self::limited($query, 50000), 'shard');
+    }
+
+    // 旧的三份 XML 只列最新一批。全量站点地图以主键区间分片，不做深 OFFSET。
+    public function sitemap(bool $recent = false, int $page = 0): array
+    {
+        $query = Db::name('VodLongtail')->field(self::TERM_FIELDS)->where('status', 1);
+        if ($page > 0) {
+            $end = $page * self::SITEMAP_SIZE;
+            $query->whereBetween('id', [$end - self::SITEMAP_SIZE + 1, $end]);
+        }
+        $rows = self::limited($query->order('id DESC'), self::SITEMAP_SIZE);
+        if ($recent) {
+            $since = time() - 7 * 86400;
+            $rows = array_filter($rows, static function ($row) use ($since) {
+                return strtotime($row['updated_at']) >= $since;
+            });
+        }
         $items = [];
-        foreach ($this->visibleTerms([], [], []) as $row) {
-            if ($recent && strtotime($row['updated_at']) < time() - 7 * 86400) {
-                continue;
-            }
+        foreach (self::visibleTerms($rows, self::allowedTypes()) as $row) {
             $items[] = ['url'=>mac_canonical_url(self::url($row['slug'])), 'keyword'=>$row['keyword']];
         }
         return $items;
@@ -359,21 +419,17 @@ class VodLongtail extends Base
 
     public function relatedLinks(array $term)
     {
-        $rows = $this->active();
+        $rows = $this->active([], [(int)$term['vod_id']]);
         $same = [];
-        $root = 0;
         foreach ($rows as $row) {
-            if ($row['vod_id'] == $term['vod_id']) {
-                $root = $row['root_id'];
-            }
-            if ($row['vod_id'] == $term['vod_id'] && $row['slug'] !== $term['slug']) {
+            if ($row['slug'] !== $term['slug']) {
                 $same[$row['keyword']] = self::url($row['slug']);
                 if (count($same) === 4) {
                     break;
                 }
             }
         }
-        $local = array_filter($rows, static function ($row) use ($root) { return $row['root_id'] === $root; });
+        $local = $rows ? $this->active([$rows[0]['root_id']]) : [];
         return ['sameLinks'=>$same, 'hotLinks'=>$this->popularLinks($local, $term['vod_id'])];
     }
 
